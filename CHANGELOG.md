@@ -2,6 +2,31 @@
 
 All notable changes to **DevAnvil** are documented in this file.
 
+## [1.3.0] - 2026-11-28
+
+### Added — Phase 1 (Gap Fixes & Production Hardening)
+- **Workspace Secret Safety**:
+  - Runtime system-env placeholders (`{{env.VAR_NAME}}`) so real API tokens never have to be committed inside `devanvil.json`.
+  - Gitignored companion overrides (`devanvil.local.json`) auto-merged into active environments in memory and never written back to `devanvil.json`.
+  - Automated **Workspace Secret Audit** (`auditWorkspaceSecrets()`) surfacing plaintext credential warnings directly in Studio #14.
+  - **Encrypted `.anvil` Workspace Bundles** (`AES-256-GCM + scrypt`) via `POST /api/workspace/export-encrypted` & `POST /api/workspace/import-encrypted`.
+- **Production Secret Scanner Upgrades (`devanvil scan`)**:
+  - `devanvil scan --staged [--sarif]`: scans ONLY blobs currently staged in the Git index (`git show :<file>`), wired into `examples/pre-commit-secret-gate.sh`.
+  - `.devanvilignore` file support + inline suppression comments (`devanvil-ignore` / `devanvil-ignore-next-line`).
+  - Sequential charset/alphabet detection (`isLikelySequentialAlphabet`) eliminating false positives on NanoID/Base64/Hex alphabet constants.
+- **Live Playground Sync (`docs/`)**: Added **Interactive JSON Tree Explorer** and **Postman/HAR/`.http` -> `devanvil.json` Converter + 12-Tool MCP Config** directly to the zero-install GitHub Pages demo.
+- **npm Publish Readiness**: Verified clean 69-file tarball (`159.9 kB` packed, `0` runtime dependencies) via `npm pack --dry-run`.
+
+### Added — Phase 2 (Postman/Bruno & DevOps Parity)
+- **API Collection Runner + Assertions + JUnit XML (`devanvil run`)**:
+  - Zero-dependency Newman alternative executing `devanvil.json` collections sequentially with `status`, `maxLatencyMs`, `headerContains`, `bodyContains`, and `jsonPathEquals` assertions.
+  - CLI (`devanvil run devanvil.json --env Staging --junit report.xml`), API (`POST /api/workspace/run`), and 1-click **"Run Tests"** in Studio #14.
+- **Studio #15 — TLS / X.509 Certificate Inspector, GraphQL Studio & RFC 6455 WebSocket Tester**:
+  - **X.509 / TLS Inspector**: 100% offline PEM parser (`crypto.X509Certificate`), live SSRF/DNS-pinned TLS handshake probe (`devanvil tls example.com`), plus **MCP Tool #12 (`devanvil_inspect_cert`)**.
+  - **GraphQL Studio**: Execute queries & JSON variables with `{{VAR}}`/`{{env.VAR}}` headers and 1-click **Schema Introspection** (`POST /api/graphql`).
+  - **RFC 6455 WebSocket Live Tester**: Zero-dependency `ws://` / `wss://` client probe with SSRF/DNS-pinning, masked frames, Ping/Pong handling, and millisecond frame timeline (`POST /api/proxy/ws`).
+- **Expanded Verification**: **39 / 39 tests passing** (`0` warnings, `0` failures, `0` runtime dependencies).
+
 ## [1.2.0] - 2026-11-28
 
 ### Added

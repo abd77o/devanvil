@@ -1078,13 +1078,196 @@ components:
       },
     },
     {
+      id: 'json-tree-explorer',
+      group: 'Data & Code',
+      name: 'JSON Tree Explorer',
+      icon: '🌲',
+      badge: 'NEW',
+      subtitle: 'Interactive filterable JSON Tree with 1-click Copy JSONPath — 100% in-browser',
+      keywords: ['json', 'tree', 'jsonpath', 'explorer', 'viewer', 'filter'],
+      render(root) {
+        const sample = JSON.stringify(
+          {
+            service: 'devanvil',
+            version: '1.3.0',
+            runtimeDependencies: 0,
+            studios: 15,
+            mcpTools: ['devanvil_scan_secrets', 'devanvil_openapi_to_mocks', 'devanvil_inspect_cert'],
+            workspace: { gitNative: true, encryptedBundle: 'AES-256-GCM' },
+          },
+          null,
+          2,
+        );
+        const input = h('textarea', { rows: 10, value: sample });
+        const filterIn = h('input', { type: 'text', placeholder: 'Filter keys or values…' });
+        const treeBox = h('div', { class: 'json-tree' });
+
+        function buildNode(keyLabel, val, jp, depth, q) {
+          const isObj = val !== null && typeof val === 'object';
+          if (!isObj) {
+            const vs = JSON.stringify(val);
+            if (q && !`${keyLabel} ${vs} ${jp}`.toLowerCase().includes(q)) return null;
+            return h(
+              'div',
+              { class: 'tree-leaf' },
+              h('span', { class: 'tree-key' }, keyLabel),
+              h('span', { class: 'tree-val' }, `: ${vs}`),
+              h('button', { type: 'button', class: 'tree-path-btn', onClick: () => copyText(jp, `Copied ${jp}`) }, jp),
+            );
+          }
+          const entries = Array.isArray(val) ? val.map((v, i) => [`[${i}]`, v, `${jp}[${i}]`]) : Object.entries(val).map(([k, v]) => [k, v, `${jp}.${k}`]);
+          const kids = entries.map(([k, v, p]) => buildNode(k, v, p, depth + 1, q)).filter(Boolean);
+          if (q && !kids.length && !`${keyLabel} ${jp}`.toLowerCase().includes(q)) return null;
+          return h(
+            'details',
+            { class: 'tree-node', open: depth < 2 || Boolean(q) },
+            h(
+              'summary',
+              { class: 'tree-summary' },
+              h('span', { class: 'tree-key' }, keyLabel),
+              h('span', { class: 'badge badge-subtle' }, Array.isArray(val) ? `Array(${val.length})` : `Object(${entries.length})`),
+              h('button', { type: 'button', class: 'tree-path-btn', onClick: (e) => { e.preventDefault(); copyText(jp, `Copied ${jp}`); } }, jp),
+            ),
+            h('div', { class: 'tree-children' }, kids),
+          );
+        }
+
+        function redraw() {
+          treeBox.textContent = '';
+          try {
+            const parsed = JSON.parse(input.value);
+            const node = buildNode('$', parsed, '$', 0, filterIn.value.trim().toLowerCase());
+            treeBox.appendChild(node || h('div', { class: 'finding info' }, 'No nodes match current filter.'));
+          } catch (err) {
+            treeBox.appendChild(h('div', { class: 'finding fail' }, `Invalid JSON: ${err.message}`));
+          }
+        }
+        input.addEventListener('input', redraw);
+        filterIn.addEventListener('input', redraw);
+
+        root.appendChild(
+          h(
+            'div',
+            { class: 'grid-2' },
+            h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'JSON Input'), input),
+            h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Interactive Tree (Click Path to Copy)'), filterIn, treeBox),
+          ),
+        );
+        redraw();
+      },
+    },
+    {
+      id: 'importer-mcp-demo',
+      group: 'Pro Studios',
+      name: 'Postman / HAR & MCP',
+      icon: '📦',
+      badge: 'NEW',
+      subtitle: 'Convert Postman v2.1 / HAR 1.2 / .http -> DevAnvil Workspace JSON + Copy AI Agent MCP Config',
+      keywords: ['postman', 'har', 'http', 'mcp', 'claude', 'cursor', 'workspace', 'import'],
+      render(root) {
+        const samplePm = JSON.stringify(
+          {
+            info: { name: 'Acme Orders (Postman v2.1)', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
+            item: [
+              {
+                name: 'Get Order',
+                request: { method: 'GET', url: { raw: '{{BASE_URL}}/v1/orders/42' }, header: [{ key: 'Authorization', value: 'Bearer {{env.API_TOKEN}}' }] },
+                response: [{ name: '200 OK', code: 200, body: '{"id":42,"status":"shipped"}' }],
+              },
+            ],
+          },
+          null,
+          2,
+        );
+        const rawIn = h('textarea', { rows: 10, value: samplePm });
+        const outPre = h('pre', { class: 'code-box' }, '');
+
+        function convertInput() {
+          try {
+            const text = rawIn.value.trim();
+            const requests = [];
+            const mockRoutes = [];
+            let name = 'Imported Collection';
+            if (text.startsWith('{')) {
+              const obj = JSON.parse(text);
+              if (obj.log && Array.isArray(obj.log.entries)) {
+                name = 'Imported Browser HAR 1.2';
+                for (const e of obj.log.entries) {
+                  if (!e.request || !e.request.url) continue;
+                  if (/\.(png|jpg|svg|css|woff2?)$/i.test(e.request.url)) continue;
+                  requests.push({ name: `${e.request.method} ${e.request.url}`, method: e.request.method, url: e.request.url });
+                  if (e.response && e.response.content && e.response.content.text) {
+                    const u = new URL(e.request.url);
+                    mockRoutes.push({ method: e.request.method, path: u.pathname, status: e.response.status || 200, body: e.response.content.text });
+                  }
+                }
+              } else if (Array.isArray(obj.item)) {
+                name = (obj.info && obj.info.name) || 'Imported Postman v2.1';
+                const walk = (arr) => {
+                  for (const it of arr) {
+                    if (Array.isArray(it.item)) walk(it.item);
+                    else if (it.request) {
+                      const url = typeof it.request.url === 'string' ? it.request.url : (it.request.url && it.request.url.raw) || '';
+                      requests.push({ name: it.name || url, method: it.request.method || 'GET', url });
+                      if (Array.isArray(it.response) && it.response[0]) {
+                        const pathGuess = url.replace(/^\{\{[^}]+\}\}/, '').replace(/^https?:\/\/[^/]+/, '') || '/';
+                        mockRoutes.push({ method: it.request.method || 'GET', path: pathGuess, status: it.response[0].code || 200, body: it.response[0].body || '{}' });
+                      }
+                    }
+                  }
+                };
+                walk(obj.item);
+              }
+            } else {
+              name = 'Imported .http File';
+              for (const block of text.split(/^###.*$/m)) {
+                const m = block.match(/^\s*(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S+)/im);
+                if (m) requests.push({ name: `${m[1].toUpperCase()} ${m[2]}`, method: m[1].toUpperCase(), url: m[2] });
+              }
+            }
+            outPre.textContent = JSON.stringify({ schemaVersion: 1, name, collections: [{ name, requests }], mockRoutes }, null, 2);
+          } catch (err) {
+            outPre.textContent = `Parse error: ${err.message}`;
+          }
+        }
+        rawIn.addEventListener('input', convertInput);
+        convertInput();
+
+        const mcpCfg = JSON.stringify({ mcpServers: { devanvil: { command: 'devanvil', args: ['mcp'] } } }, null, 2);
+        root.appendChild(
+          h(
+            'div',
+            { class: 'stack' },
+            h(
+              'div',
+              { class: 'grid-2' },
+              h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Paste Postman v2.1 / HAR 1.2 / .http'), rawIn),
+              h(
+                'div',
+                { class: 'card' },
+                h('div', { class: 'row-between' }, h('h2', { class: 'card-title' }, 'Generated devanvil.json'), h('button', { type: 'button', class: 'btn btn-xs btn-primary', onClick: () => copyText(outPre.textContent, 'Copied devanvil.json!') }, 'Copy JSON')),
+                outPre,
+              ),
+            ),
+            h(
+              'div',
+              { class: 'card' },
+              h('div', { class: 'row-between' }, h('h2', { class: 'card-title' }, 'Connect AI Agents (Claude Code / Cursor / Windsurf) — 12 Offline MCP Tools'), h('button', { type: 'button', class: 'btn btn-xs btn-primary', onClick: () => copyText(mcpCfg, 'Copied MCP config!') }, 'Copy MCP Config')),
+              h('pre', { class: 'code-box' }, mcpCfg),
+              h('div', { class: 'finding pass' }, 'Claude Code 1-liner: claude mcp add devanvil -- devanvil mcp'),
+            ),
+          ),
+        );
+      },
+    },
+    {
       id: 'local-mode',
       group: 'Unlock Local Server',
       icon: '⚡',
-      name: 'API Studio, Mocks & SSE',
+      name: 'Full 15-Studio Local Mode',
       badge: 'Local',
-      subtitle: 'Run DevAnvil locally in 10 seconds to unlock CORS-free HTTP proxy, Live Mock Server, SSE Webhooks & CLI',
-      keywords: ['api', 'mock', 'webhook', 'sse', 'proxy', 'install', 'cli'],
+      subtitle: 'Run DevAnvil v1.3 locally to unlock CORS-Free Proxy, Collection Runner, TLS/GraphQL/WebSocket & 12-Tool MCP Server',
+      keywords: ['api', 'mock', 'webhook', 'sse', 'proxy', 'install', 'cli', 'mcp', 'tls', 'websocket'],
       render(root) {
         const oneLiner = 'curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/main/install.sh | bash';
         const dockerCmd = 'git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d';
@@ -1095,11 +1278,11 @@ components:
             h(
               'div',
               { class: 'card' },
-              h('h2', { class: 'card-title' }, 'Why Run DevAnvil Locally?'),
-              h('div', { class: 'finding pass' }, 'CORS-Free API Studio with SSRF + DNS-pinning guard, Auth Helper, cURL importer & 4-lang codegen'),
-              h('div', { class: 'finding pass' }, 'Real HTTP Mock Server (/mock/*) mounted in 1 click from OpenAPI 3.x / Swagger YAML or JSON'),
-              h('div', { class: 'finding pass' }, 'Real-Time Server-Sent Events Webhook Catcher (/hook/:channel) with 1-click Replay -> API Studio'),
-              h('div', { class: 'finding pass' }, 'Pipeable CLI for CI/CD (devanvil scan, devanvil env, devanvil openapi --serve, devanvil tokens)'),
+              h('h2', { class: 'card-title' }, 'Why Run DevAnvil v1.3 Locally?'),
+              h('div', { class: 'finding pass' }, 'Built-In Zero-Dep MCP Server (devanvil mcp) exposing 12 offline tools to Claude Code, Cursor & Windsurf'),
+              h('div', { class: 'finding pass' }, 'Git-Native devanvil.json Workspaces ({{env.VAR}} + devanvil.local.json + AES-256-GCM .anvil bundles) & Collection Runner (devanvil run --junit)'),
+              h('div', { class: 'finding pass' }, 'CORS-Free API Studio + Record-as-Mock + Live SSE Stream Tester (TTFT) + GraphQL + RFC 6455 WebSocket + X.509/TLS Inspector'),
+              h('div', { class: 'finding pass' }, 'Full-Repo & Git Staged Secret Scanner (devanvil scan --staged --sarif) + OpenAPI -> Live /mock/* Server'),
             ),
             h(
               'div',

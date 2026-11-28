@@ -25,10 +25,13 @@ import { calculateCidr, checkColorContrast, parseChmod } from './core/network.js
 import { openApiToMockRoutes, parseOpenApiSpec } from './core/openapi.js';
 import { runPipeline, type PipelineOpId, type PipelineStep } from './core/pipeline.js';
 import { testRegex } from './core/regex.js';
-import { analyzeEnvFile, formatSecretsAsSarif, scanDirectory, scanSecrets } from './core/secrets.js';
+import { formatRunReportAsJunitXml, runCollection } from './core/runner.js';
+import { analyzeEnvFile, formatSecretsAsSarif, scanDirectory, scanGitStaged, scanSecrets } from './core/secrets.js';
 import { safeJsonParse } from './core/security.js';
+import { inspectPemCertificates, inspectRemoteTls } from './core/tls.js';
 import { createDevAnvilServer, DEVANVIL_VERSION } from './server/app.js';
 import { startMcpStdioServer } from './server/mcp.js';
+import { WorkspaceStore } from './server/workspace-store.js';
 
 const VERSION = DEVANVIL_VERSION;
 const USE_COLOR = !process.env.NO_COLOR && process.stdout.isTTY;
@@ -143,7 +146,11 @@ ${c.bold('COMMANDS')}
   ${c.cyan('pipe')} <op1,op2,...> [input]    Run a composable transformation pipeline
 
 ${c.bold('EXAMPLES')}
-  devanvil serve --port 4321
+  devanvil serve --port 4321 --workspace ./devanvil.json
+  devanvil mcp
+  devanvil run devanvil.json --env Staging --junit report.xml
+  devanvil tls example.com
+  devanvil scan --staged --sarif
   devanvil openapi petstore.yaml --serve --port 4321
   cat .env | devanvil scan --redact
   devanvil tokens README.md
@@ -194,7 +201,7 @@ async function main(): Promise<void> {
     console.log(
       `  ${c.bold('SSRF Guard:')}    ${allowPrivateProxy ? c.amber('PERMISSIVE (--allow-private-proxy)') : c.green('STRICT (private IPs blocked)')}`,
     );
-    console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies · 14 studios')}`);
+    console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies · 15 studios')}`);
     console.log('');
 
     const shutdown = () => {
@@ -207,6 +214,65 @@ async function main(): Promise<void> {
 
   if (cmd === 'mcp') {
     startMcpStdioServer();
+    return;
+  }
+
+  if (cmd === 'run') {
+    const wsPath = positionals[1] || 'devanvil.json';
+    if (!existsSync(wsPath)) {
+      throw new Error(`Workspace file not found: ${wsPath}`);
+    }
+    const store = new WorkspaceStore(wsPath);
+    const snap = store.getSnapshot();
+    const colSelector = typeof flags.collection === 'string' ? flags.collection : undefined;
+    const col = colSelector
+      ? snap.collections.find((x) => x.id === colSelector || x.name.toLowerCase() === colSelector.toLowerCase())
+      : snap.collections[0];
+    if (!col) {
+      throw new Error(colSelector ? `Collection "${colSelector}" not found` : 'Workspace has no collections');
+    }
+    const envSelector = typeof flags.env === 'string' ? flags.env : undefined;
+    const chosenEnv = envSelector
+      ? snap.environments.find((e) => e.id === envSelector || e.name.toLowerCase() === envSelector.toLowerCase())
+      : store.getActiveEnvironment();
+
+    const report = await runCollection(col, {
+      environmentName: chosenEnv?.name,
+      variables: chosenEnv?.variables ?? {},
+      processEnv: process.env,
+      allowPrivate: Boolean(flags['allow-private'] || flags['allow-private-proxy']),
+      timeoutMs: flags.timeout ? Number(flags.timeout) : undefined,
+      stopOnFailure: Boolean(flags['stop-on-failure']),
+    });
+
+    if (typeof flags.junit === 'string') {
+      writeFileSync(flags.junit, `${formatRunReportAsJunitXml(report)}\n`, 'utf8');
+    }
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.passed) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === 'tls') {
+    const target = positionals[1];
+    if (!target) {
+      throw new Error('Usage: devanvil tls <domain-or-cert.pem> [--port 443] [--allow-private]');
+    }
+    if (existsSync(target) && statSync(target).isFile()) {
+      const pem = readFileSync(target, 'utf8');
+      const certs = inspectPemCertificates(pem);
+      console.log(JSON.stringify({ count: certs.length, certificates: certs }, null, 2));
+      if (certs.some((x) => x.expired)) process.exitCode = 1;
+      return;
+    }
+    const report = await inspectRemoteTls(target, {
+      port: flags.port ? Number(flags.port) : undefined,
+      allowPrivate: Boolean(flags['allow-private'] || flags['allow-private-proxy']),
+    });
+    console.log(JSON.stringify(report, null, 2));
+    if (report.leaf.expired) process.exitCode = 1;
     return;
   }
 
@@ -255,6 +321,18 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'scan') {
+    if (flags.staged) {
+      const stagedRes = scanGitStaged(positionals[1] || '.', { checkHighEntropy: !flags['no-entropy'] });
+      if (flags.sarif) {
+        console.log(JSON.stringify(formatSecretsAsSarif(stagedRes.findings, VERSION), null, 2));
+      } else {
+        console.log(JSON.stringify(stagedRes, null, 2));
+      }
+      if (!stagedRes.clean && !flags['no-fail']) {
+        process.exitCode = 1;
+      }
+      return;
+    }
     const target = positionals[1];
     if (target && existsSync(target) && statSync(target).isDirectory()) {
       const dirRes = scanDirectory(target, { checkHighEntropy: !flags['no-entropy'] });

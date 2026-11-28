@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isDangerousKey } from './security.js';
@@ -103,6 +104,16 @@ export function scanSecrets(
   const checkEntropy = options.checkHighEntropy !== false;
   const entropyThreshold = options.entropyThreshold ?? 4.3;
   const lineOffsets = buildLineOffsets(input);
+  const suppressedLines = new Set<number>();
+  const splitLines = input.split('\n');
+  for (let i = 0; i < splitLines.length; i++) {
+    const ln = splitLines[i]!;
+    if (/devanvil[-:]ignore-next-line/i.test(ln)) {
+      suppressedLines.add(i + 2); // 1-based next line
+    } else if (/devanvil[-:]ignore\b/i.test(ln)) {
+      suppressedLines.add(i + 1); // 1-based current line
+    }
+  }
   const rawFindings: SecretFinding[] = [];
 
   for (const rule of SECRET_RULES) {
@@ -124,6 +135,10 @@ export function scanSecrets(
       }
 
       const loc = indexToLineCol(lineOffsets, matchStart);
+      if (suppressedLines.has(loc.line)) {
+        if (m[0].length === 0) re.lastIndex++;
+        continue;
+      }
       rawFindings.push({
         ruleId: rule.id,
         name: rule.name,
@@ -139,6 +154,24 @@ export function scanSecrets(
     }
   }
 
+  function isLikelySequentialAlphabet(s: string): boolean {
+    if (s.includes('0123456789') || s.includes('ABCDEFGH') || s.includes('abcdefgh') || s.includes('QWERTYUI')) {
+      return true;
+    }
+    // Check long ascending ASCII runs (e.g. Base32/Base64/NanoID charset tables)
+    let run = 1;
+    let maxRun = 1;
+    for (let i = 1; i < s.length; i++) {
+      if (s.charCodeAt(i) === s.charCodeAt(i - 1) + 1) {
+        run++;
+        if (run > maxRun) maxRun = run;
+      } else {
+        run = 1;
+      }
+    }
+    return maxRun >= 7;
+  }
+
   // Optional high-entropy quoted/assigned token scan
   if (checkEntropy) {
     const entropyRe = /["'=\s]([A-Za-z0-9_/+=-]{24,96})["'\s,;]?/g;
@@ -147,15 +180,17 @@ export function scanSecrets(
       const candidate = m[1]!;
       const start = m.index + m[0].indexOf(candidate);
       const end = start + candidate.length;
-      // Ignore file paths, pure hex hashes, URLs, or already-covered spans
+      // Ignore file paths, pure hex hashes, URLs, charset alphabets, or already-covered spans
       if (candidate.includes('/') && candidate.split('/').length > 3) continue;
       if (/^[0-9a-f]{32,64}$/i.test(candidate)) continue;
+      if (isLikelySequentialAlphabet(candidate)) continue;
       if (rawFindings.some((f) => start < f.end && end > f.start)) continue;
 
       const hasMixedClasses = /[a-z]/.test(candidate) && /[A-Z]/.test(candidate) && /\d/.test(candidate);
       const ent = calculateShannonEntropy(candidate);
       if (hasMixedClasses && ent >= entropyThreshold) {
         const loc = indexToLineCol(lineOffsets, start);
+        if (suppressedLines.has(loc.line)) continue;
         rawFindings.push({
           ruleId: 'HIGH_ENTROPY_TOKEN',
           name: 'High-Entropy Secret Candidate',
@@ -332,8 +367,7 @@ const BINARY_EXTS = new Set([
   '.woff', '.woff2', '.ttf', '.otf', '.eot', '.mp3', '.mp4', '.mov', '.wasm', '.exe', '.dll', '.so', '.dylib',
 ]);
 
-function loadGitignoreMatchers(rootDir: string): RegExp[] {
-  const ignorePath = path.join(rootDir, '.gitignore');
+function parseIgnoreFile(ignorePath: string): RegExp[] {
   if (!fs.existsSync(ignorePath)) return [];
   try {
     const raw = fs.readFileSync(ignorePath, 'utf8');
@@ -353,6 +387,16 @@ function loadGitignoreMatchers(rootDir: string): RegExp[] {
   } catch {
     return [];
   }
+}
+
+function loadIgnoreMatchers(rootDir: string, respectGitignore: boolean): RegExp[] {
+  const out: RegExp[] = [];
+  if (respectGitignore) {
+    out.push(...parseIgnoreFile(path.join(rootDir, '.gitignore')));
+  }
+  // Always honor .devanvilignore if present
+  out.push(...parseIgnoreFile(path.join(rootDir, '.devanvilignore')));
+  return out;
 }
 
 export function scanDirectory(
@@ -390,7 +434,7 @@ export function scanDirectory(
     };
   }
 
-  const ignorePatterns = respectGitignore ? loadGitignoreMatchers(rootDir) : [];
+  const ignorePatterns = loadIgnoreMatchers(rootDir, respectGitignore);
 
   function walk(currentDir: string, depth: number): void {
     if (depth > 20 || scannedFiles >= maxFiles) return;
@@ -478,6 +522,95 @@ export function scanDirectory(
   }
 
   walk(rootDir, 0);
+
+  return {
+    rootDir,
+    scannedFiles,
+    skippedFiles,
+    clean: findings.length === 0,
+    totalFindings: findings.length,
+    summary: {
+      critical: findings.filter((f) => f.severity === 'critical').length,
+      high: findings.filter((f) => f.severity === 'high').length,
+      medium: findings.filter((f) => f.severity === 'medium').length,
+    },
+    findings,
+  };
+}
+
+/**
+ * Scans ONLY files currently staged in the Git index (`git diff --cached`),
+ * reading each staged blob directly via `git show :<file>` so unstaged working-tree edits
+ * never cause false alarms in pre-commit hooks. Honors `.devanvilignore` and inline `devanvil-ignore`.
+ */
+export function scanGitStaged(
+  targetDir = '.',
+  options?: { maxFileBytes?: number; checkHighEntropy?: boolean },
+): DirectoryScanResult {
+  const rootDir = path.resolve(targetDir);
+  const maxFileBytes = Math.min(Math.max(options?.maxFileBytes ?? 512 * 1024, 1024), 4 * 1024 * 1024);
+  const ignorePatterns = parseIgnoreFile(path.join(rootDir, '.devanvilignore'));
+
+  let rawList: string;
+  try {
+    rawList = execFileSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      maxBuffer: 8 * 1024 * 1024,
+    });
+  } catch (err) {
+    throw new Error(`Failed to list Git staged files in ${rootDir}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  const stagedFiles = rawList.split('\0').filter(Boolean);
+  const findings: DirectorySecretFinding[] = [];
+  let scannedFiles = 0;
+  let skippedFiles = 0;
+
+  for (const relPosix of stagedFiles) {
+    const ext = path.extname(relPosix).toLowerCase();
+    if (BINARY_EXTS.has(ext) || path.basename(relPosix) === 'package-lock.json') {
+      skippedFiles++;
+      continue;
+    }
+    if (ignorePatterns.some((re) => re.test(relPosix))) {
+      skippedFiles++;
+      continue;
+    }
+
+    let buf: Buffer;
+    try {
+      buf = execFileSync('git', ['show', `:${relPosix}`], {
+        cwd: rootDir,
+        maxBuffer: maxFileBytes + 64 * 1024,
+      });
+    } catch {
+      skippedFiles++;
+      continue;
+    }
+    if (buf.length === 0 || buf.length > maxFileBytes) {
+      skippedFiles++;
+      continue;
+    }
+    const sniffLen = Math.min(buf.length, 4096);
+    let isBinary = false;
+    for (let i = 0; i < sniffLen; i++) {
+      if (buf[i] === 0) {
+        isBinary = true;
+        break;
+      }
+    }
+    if (isBinary) {
+      skippedFiles++;
+      continue;
+    }
+
+    scannedFiles++;
+    const res = scanSecrets(buf.toString('utf8'), { checkHighEntropy: options?.checkHighEntropy !== false });
+    for (const f of res.findings) {
+      findings.push({ ...f, file: relPosix });
+    }
+  }
 
   return {
     rootDir,

@@ -24,12 +24,16 @@ Our goal is to make **DevAnvil** the undisputed #1 offline-first, zero-dependenc
 - [x] **Full-Repository Secret Scanner + SARIF 2.1.0** (`devanvil scan . --sarif` respecting `.gitignore`)
 - [x] **Live SSE Stream Tester (with TTFT)** + **Interactive JSON Tree Explorer** (filter & 1-click Copy JSONPath)
 
-## v1.3 — Next Up (Contributions Welcome!)
-- [ ] **WebSocket & gRPC-Web Live Tester** (built on Node's native WebSocket support)
-- [ ] **Encrypted Workspace Export/Import** (AES-256-GCM `.anvil` workspace bundles)
-- [ ] **GitHub Actions CI Marketplace Action** (`devanvil-action` for zero-dep SARIF secret & `.env` checks)
+## v1.3 — Workspace Security, Collection Runner, TLS/X.509, GraphQL & WebSocket (Shipped)
+- [x] **Workspace Secret Safety**: `{{env.VAR}}` runtime interpolation, gitignored `devanvil.local.json` overrides, automated Secret Audit & **AES-256-GCM `.anvil` Encrypted Bundles**
+- [x] **Production Secret Scanner**: `devanvil scan --staged`, `.devanvilignore`, inline `devanvil-ignore` & sequential alphabet false-positive filtering
+- [x] **API Collection Runner + Assertions + JUnit XML** (`devanvil run devanvil.json --junit report.xml` + Studio #14 button)
+- [x] **Studio #15 — TLS / X.509 Certificate Inspector (Offline PEM + Live TLS + MCP tool #12)**, **GraphQL Studio + Introspection** & **RFC 6455 WebSocket Live Tester**
+- [x] **GitHub Pages Live Playground Sync**: Interactive JSON Tree Explorer & Postman/HAR/`.http` -> `devanvil.json` + MCP Config
 
-## v2.0 — Ecosystem
+## v2.0 — Ecosystem (Contributions Welcome!)
+- [ ] **Publish to npm, Homebrew & Docker Hub** (`npx devanvil serve`)
+- [ ] **GitHub Actions CI Marketplace Action** (`devanvil-action` for zero-dep SARIF secret, `.env` & API Collection checks)
 - [ ] **Zero-Trust Local Plugin API** (load community studios from `~/.devanvil/plugins`)
 - [ ] **Standalone Single-Binary Releases** (Node SEA / Tauri lightweight desktop shell)
 - [ ] **SQLite / Postgres Explain-Plan Visualizer** (paste `EXPLAIN ANALYZE` JSON -> interactive flame/tree chart)

@@ -1,6 +1,12 @@
 import { isDangerousKey, safeJsonParse } from './security.js';
 import type { MockRouteInput } from '../server/mock-store.js';
 
+export interface RequestAssertion {
+  type: 'status' | 'maxLatencyMs' | 'headerContains' | 'bodyContains' | 'jsonPathEquals';
+  expected?: string | number | boolean;
+  target?: string; // header name or JSONPath expression
+}
+
 export interface SavedApiRequest {
   id: string;
   name: string;
@@ -10,6 +16,7 @@ export interface SavedApiRequest {
   headers: Record<string, string>;
   body?: string;
   notes?: string;
+  assertions?: RequestAssertion[];
 }
 
 export interface ImportCollectionResult {
@@ -41,13 +48,29 @@ function safeHeaderMap(entries: Array<{ key?: unknown; name?: unknown; value?: u
 }
 
 /**
- * Resolves `{{VAR_NAME}}` placeholders across request URL, headers, and body using
- * the selected environment variables map. Unresolved variables are preserved safely.
+ * Resolves `{{VAR_NAME}}` and `{{env.SYSTEM_VAR}}` placeholders across request URL, headers,
+ * and body. System `{{env.*}}` variables are only resolved when `options.processEnv` is provided
+ * so secrets never need to be stored in plaintext inside `devanvil.json`.
  */
-export function interpolateEnvString(input: string, variables: Record<string, string>): string {
+export function interpolateEnvString(
+  input: string,
+  variables: Record<string, string>,
+  options?: { processEnv?: Record<string, string | undefined> },
+): string {
   if (!input || !input.includes('{{')) return input;
   return input.replace(/\{\{\s*([A-Za-z0-9_.-]{1,64})\s*\}\}/g, (match, key: string) => {
     if (isDangerousKey(key)) return match;
+    if (key.startsWith('env.')) {
+      const envKey = key.slice(4);
+      if (!envKey || isDangerousKey(envKey) || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(envKey)) {
+        return match;
+      }
+      const envMap = options?.processEnv;
+      if (envMap && Object.prototype.hasOwnProperty.call(envMap, envKey) && envMap[envKey] !== undefined) {
+        return envMap[envKey]!;
+      }
+      return match;
+    }
     if (Object.prototype.hasOwnProperty.call(variables, key)) {
       return variables[key]!;
     }
@@ -58,17 +81,18 @@ export function interpolateEnvString(input: string, variables: Record<string, st
 export function interpolateRequestWithEnv(
   req: { method: string; url: string; headers?: Record<string, string>; body?: string },
   variables: Record<string, string>,
+  options?: { processEnv?: Record<string, string | undefined> },
 ): { method: string; url: string; headers: Record<string, string>; body: string } {
   const headers: Record<string, string> = Object.create(null);
   for (const [k, v] of Object.entries(req.headers ?? {})) {
     if (isDangerousKey(k)) continue;
-    headers[k] = interpolateEnvString(v, variables);
+    headers[k] = interpolateEnvString(v, variables, options);
   }
   return {
     method: req.method,
-    url: interpolateEnvString(req.url, variables),
+    url: interpolateEnvString(req.url, variables, options),
     headers,
-    body: interpolateEnvString(req.body ?? '', variables),
+    body: interpolateEnvString(req.body ?? '', variables, options),
   };
 }
 

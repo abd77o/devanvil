@@ -1,9 +1,30 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { decryptAesGcm, encryptAesGcm } from '../core/crypto.js';
 import type { SavedApiRequest } from '../core/importers.js';
+import { scanSecrets } from '../core/secrets.js';
 import { isDangerousKey, safeJsonParse } from '../core/security.js';
 import type { MockRoute, MockRouteInput } from './mock-store.js';
+
+export interface WorkspaceSecretWarning {
+  scope: 'environment' | 'request';
+  location: string;
+  ruleId: string;
+  ruleName: string;
+  severity: 'critical' | 'high' | 'medium';
+  masked: string;
+  recommendation: string;
+}
+
+export interface EncryptedWorkspaceBundle {
+  format: 'devanvil-encrypted-workspace';
+  schemaVersion: 1;
+  cipher: 'AES-256-GCM';
+  kdf: 'scrypt';
+  createdAt: string;
+  envelope: string;
+}
 
 export interface WorkspaceEnvironment {
   id: string;
@@ -45,14 +66,22 @@ function sanitizeVarMap(raw: unknown): Record<string, string> {
 
 export class WorkspaceStore {
   private readonly filePath?: string;
+  private readonly localSecretsPath?: string;
+  private localEnvOverrides: Record<string, Record<string, string>> = Object.create(null);
   private data: DevAnvilWorkspaceData;
 
   constructor(filePath?: string) {
     this.filePath = filePath ? path.resolve(filePath) : undefined;
+    if (this.filePath) {
+      const ext = path.extname(this.filePath);
+      const base = ext ? this.filePath.slice(0, -ext.length) : this.filePath;
+      this.localSecretsPath = `${base}.local${ext || '.json'}`;
+    }
     this.data = this.createDefaultWorkspace();
     if (this.filePath && fs.existsSync(this.filePath)) {
       this.loadFromDisk(this.filePath);
     }
+    this.reloadLocalOverrides();
   }
 
   private createDefaultWorkspace(): DevAnvilWorkspaceData {
@@ -132,10 +161,132 @@ export class WorkspaceStore {
   }
 
   public getActiveEnvironment(): WorkspaceEnvironment | undefined {
-    return (
+    const base =
       this.data.environments.find((e) => e.id === this.data.activeEnvironmentId) ??
-      this.data.environments[0]
-    );
+      this.data.environments[0];
+    if (!base) return undefined;
+    const overrides = this.localEnvOverrides[base.id] ?? this.localEnvOverrides[base.name];
+    if (!overrides) return base;
+    return {
+      ...base,
+      variables: { ...base.variables, ...overrides },
+    };
+  }
+
+  public getLocalOverridesPath(): string | undefined {
+    return this.localSecretsPath && fs.existsSync(this.localSecretsPath) ? this.localSecretsPath : undefined;
+  }
+
+  /**
+   * Loads optional gitignored companion file (e.g. `devanvil.local.json`) containing
+   * per-environment secret overrides `{ "environments": { "Local Dev": { "API_TOKEN": "..." } } }`
+   * or flat `{ "API_TOKEN": "..." }`. Values are NEVER written back to `devanvil.json`.
+   */
+  public reloadLocalOverrides(): void {
+    this.localEnvOverrides = Object.create(null);
+    if (!this.localSecretsPath || !fs.existsSync(this.localSecretsPath)) return;
+    try {
+      const parsed = safeJsonParse<Record<string, unknown>>(fs.readFileSync(this.localSecretsPath, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      if (parsed.environments && typeof parsed.environments === 'object' && !Array.isArray(parsed.environments)) {
+        for (const [envKey, vars] of Object.entries(parsed.environments as Record<string, unknown>)) {
+          if (!envKey || isDangerousKey(envKey)) continue;
+          this.localEnvOverrides[envKey] = sanitizeVarMap(vars);
+        }
+      } else {
+        // Flat override applies to every environment
+        const flat = sanitizeVarMap(parsed);
+        for (const env of this.data.environments) {
+          this.localEnvOverrides[env.id] = flat;
+        }
+      }
+    } catch {
+      // Ignore malformed local override file gracefully
+    }
+  }
+
+  /**
+   * Audits environments and saved requests inside the workspace for accidentally committed
+   * plaintext secrets (API keys, private keys, DB passwords) and suggests `{{env.VAR}}` instead.
+   */
+  public auditWorkspaceSecrets(): WorkspaceSecretWarning[] {
+    const warnings: WorkspaceSecretWarning[] = [];
+    for (const env of this.data.environments) {
+      for (const [key, val] of Object.entries(env.variables)) {
+        if (!val || /^\{\{\s*env\.[A-Za-z0-9_]+\s*\}\}$/.test(val.trim())) continue;
+        const scan = scanSecrets(`${key}=${val}`, { checkHighEntropy: true });
+        for (const f of scan.findings) {
+          warnings.push({
+            scope: 'environment',
+            location: `${env.name}.${key}`,
+            ruleId: f.ruleId,
+            ruleName: f.name,
+            severity: f.severity,
+            masked: f.masked,
+            recommendation: `Replace with "{{env.${key}}}" or store in gitignored devanvil.local.json`,
+          });
+        }
+      }
+    }
+    for (const col of this.data.collections) {
+      for (const req of col.requests) {
+        const blob = [
+          req.url,
+          ...Object.entries(req.headers ?? {}).map(([k, v]) => `${k}: ${v}`),
+          req.body ?? '',
+        ].join('\n');
+        const scan = scanSecrets(blob, { checkHighEntropy: false });
+        for (const f of scan.findings) {
+          warnings.push({
+            scope: 'request',
+            location: `${col.name} -> ${req.name}`,
+            ruleId: f.ruleId,
+            ruleName: f.name,
+            severity: f.severity,
+            masked: f.masked,
+            recommendation: 'Use {{env.SECRET_NAME}} or an environment variable instead of hardcoding credentials',
+          });
+        }
+      }
+    }
+    return warnings;
+  }
+
+  /**
+   * Exports the full workspace (environments, collections, mock routes) encrypted with
+   * authenticated AES-256-GCM + scrypt KDF (`.anvil` bundle).
+   */
+  public exportEncryptedBundle(passphrase: string, currentMocks?: MockRoute[]): EncryptedWorkspaceBundle {
+    if (!passphrase || passphrase.length < 6) {
+      throw new Error('Passphrase must be at least 6 characters to encrypt a workspace bundle');
+    }
+    const snapshot = this.getSnapshot(currentMocks);
+    const envelope = encryptAesGcm(JSON.stringify(snapshot), passphrase);
+    return {
+      format: 'devanvil-encrypted-workspace',
+      schemaVersion: 1,
+      cipher: 'AES-256-GCM',
+      kdf: 'scrypt',
+      createdAt: new Date().toISOString(),
+      envelope,
+    };
+  }
+
+  /**
+   * Decrypts and imports an authenticated `.anvil` workspace bundle.
+   */
+  public importEncryptedBundle(rawBundle: string, passphrase: string): DevAnvilWorkspaceData {
+    const parsed = safeJsonParse<Record<string, unknown>>(rawBundle);
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      parsed.format !== 'devanvil-encrypted-workspace' ||
+      typeof parsed.envelope !== 'string'
+    ) {
+      throw new Error('Invalid encrypted DevAnvil workspace (.anvil) bundle');
+    }
+    const plaintext = decryptAesGcm(parsed.envelope, passphrase);
+    return this.importWorkspaceJson(plaintext);
   }
 
   public setActiveEnvironment(id: string): WorkspaceEnvironment {

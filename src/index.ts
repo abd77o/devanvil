@@ -13,6 +13,8 @@ export * from './core/secrets.js';
 export * from './core/openapi.js';
 export * from './core/llm-tokens.js';
 export * from './core/importers.js';
+export * from './core/tls.js';
+export * from './core/runner.js';
 export { createDevAnvilServer, DEVANVIL_VERSION, type DevAnvilInstance, type DevAnvilServerOptions } from './server/app.js';
 export {
   executeProxyRequest,
@@ -22,13 +24,21 @@ export {
   type SseCapturedEvent,
   type SseStreamResult,
 } from './server/http-proxy.js';
+export {
+  executeWebSocketProbe,
+  GRAPHQL_INTROSPECTION_QUERY,
+  type WsProbeMessage,
+  type WsProbeResult,
+} from './server/ws-probe.js';
 export { MockStore, type MockRoute, type MockRouteInput } from './server/mock-store.js';
 export { WebhookStore, type WebhookEvent } from './server/webhook-store.js';
 export {
   WorkspaceStore,
   type DevAnvilWorkspaceData,
+  type EncryptedWorkspaceBundle,
   type WorkspaceCollection,
   type WorkspaceEnvironment,
+  type WorkspaceSecretWarning,
 } from './server/workspace-store.js';
 export {
   executeMcpTool,

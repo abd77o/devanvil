@@ -194,19 +194,19 @@ describe('DevAnvil v1.2 Features: Repo Scanner, Importers, Workspaces, MCP & SSE
     }
   });
 
-  it('MCP JSON-RPC 2.0 handler exposes all 11 offline tools and executes them safely', () => {
-    assert.equal(MCP_TOOLS.length, 11);
+  it('MCP JSON-RPC 2.0 handler exposes all 12 offline tools and executes them safely', () => {
+    assert.equal(MCP_TOOLS.length, 12);
 
     const initRes = handleMcpMessage({ jsonrpc: '2.0', id: 1, method: 'initialize' }) as {
       result: { protocolVersion: string; serverInfo: { name: string; version: string } };
     };
     assert.equal(initRes.result.serverInfo.name, 'devanvil');
-    assert.equal(initRes.result.serverInfo.version, '1.2.0');
+    assert.equal(initRes.result.serverInfo.version, '1.3.0');
 
     const listRes = handleMcpMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) as {
       result: { tools: Array<{ name: string }> };
     };
-    assert.equal(listRes.result.tools.length, 11);
+    assert.equal(listRes.result.tools.length, 12);
 
     const convRes = handleMcpMessage({
       jsonrpc: '2.0',
@@ -281,7 +281,7 @@ describe('DevAnvil v1.2 Features: Repo Scanner, Importers, Workspaces, MCP & SSE
       // 1. Version & new Studio #14 script
       const health = await apiJson(appInfo.url, '/api/health');
       assert.equal(health.status, 200);
-      assert.equal(health.json.version, '1.2.0');
+      assert.equal(health.json.version, '1.3.0');
       const uiRes = await fetch(`${appInfo.url}/tools-v12.js`);
       assert.equal(uiRes.status, 200);
 
@@ -415,6 +415,6 @@ describe('DevAnvil v1.2 Features: Repo Scanner, Importers, Workspaces, MCP & SSE
     assert.equal(resp1.id, 1);
     assert.equal(resp1.result.serverInfo.name, 'devanvil');
     assert.equal(resp2.id, 2);
-    assert.equal(resp2.result.tools.length, 11);
+    assert.equal(resp2.result.tools.length, 12);
   });
 });

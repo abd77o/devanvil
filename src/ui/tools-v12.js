@@ -21,19 +21,22 @@
 
       // ─── Tab 1: Git-Native Workspaces, Environments & Collections ─────────
       const persistBadge = h('span', { class: 'badge badge-subtle' }, 'Checking…');
+      const secretAuditBox = h('div', { class: 'stack' });
+      const runOutputBox = h('pre', { class: 'code-box', style: { display: 'none' } }, '');
       const envListEl = h('div', { class: 'stack' });
       const colListEl = h('div', { class: 'stack' });
 
       const envNameIn = h('input', { type: 'text', placeholder: 'Environment name (e.g. Production)' });
       const envVarsIn = h('textarea', {
         rows: 4,
-        value: 'BASE_URL=https://api.example.com\nAPI_TOKEN=replace-me',
-        placeholder: 'KEY=VALUE (one per line)',
+        value: 'BASE_URL=https://api.example.com\nAPI_TOKEN={{env.API_TOKEN}}',
+        placeholder: 'KEY=VALUE (tip: use {{env.MY_SECRET}} so secrets stay out of Git!)',
       });
       const importWsArea = h('textarea', {
         rows: 4,
-        placeholder: 'Paste exported devanvil.json workspace here to restore collections, environments & mocks…',
+        placeholder: 'Paste exported devanvil.json or encrypted .anvil bundle here…',
       });
+      const encPassIn = h('input', { type: 'password', placeholder: 'Passphrase (min 6 chars) for AES-256-GCM .anvil bundle' });
 
       function parseKvLines(text) {
         const out = {};
@@ -49,9 +52,29 @@
           const data = await api('/api/workspace');
           const ws = data.workspace;
           persistBadge.textContent = data.persistent
-            ? `Git-Native Persistence: ${data.filePath}`
+            ? `Git-Native Persistence: ${data.filePath}${data.localOverridesPath ? ' (+ .local overrides)' : ''}`
             : 'In-Memory Mode (pass --workspace ./devanvil.json to auto-save)';
           persistBadge.className = `badge ${data.persistent ? 'badge-ok' : 'badge-info'}`;
+
+          // Surface Workspace Secret Audit warnings (prevent accidental secret commits!)
+          secretAuditBox.textContent = '';
+          const warns = data.secretWarnings || [];
+          if (warns.length > 0) {
+            for (const w of warns) {
+              secretAuditBox.appendChild(
+                h(
+                  'div',
+                  { class: 'finding fail' },
+                  h('strong', {}, `Secret Warning (${w.location}): `),
+                  `${w.ruleName} [${w.masked}] — ${w.recommendation}`,
+                ),
+              );
+            }
+          } else {
+            secretAuditBox.appendChild(
+              h('div', { class: 'finding pass' }, 'Workspace Secret Guard: 0 plaintext credentials detected. Tip: reference secrets safely via {{env.VAR_NAME}} or devanvil.local.json.'),
+            );
+          }
 
           envListEl.textContent = '';
           for (const env of ws.environments || []) {
@@ -167,17 +190,40 @@
                     { class: 'row-between' },
                     h('div', { class: 'row' }, h('strong', {}, col.name), h('span', { class: 'badge badge-subtle' }, `${(col.requests || []).length} request(s)`)),
                     h(
-                      'button',
-                      {
-                        type: 'button',
-                        class: 'btn btn-xs btn-ghost',
-                        onClick: async () => {
-                          await api(`/api/workspace/collections/${encodeURIComponent(col.id)}`, { method: 'DELETE' });
-                          toast(`Deleted collection "${col.name}"`, 'ok');
-                          await refreshWorkspace();
+                      'div',
+                      { class: 'row' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          class: 'btn btn-xs btn-primary',
+                          onClick: async () => {
+                            try {
+                              const res = await api('/api/workspace/run', { body: { collectionId: col.id, includeJunit: true } });
+                              const rep = res.report;
+                              runOutputBox.style.display = '';
+                              runOutputBox.textContent = JSON.stringify(rep, null, 2);
+                              toast(`Collection "${col.name}": ${rep.passedRequests}/${rep.totalRequests} passed (${rep.totalDurationMs}ms)`, rep.passed ? 'ok' : 'err');
+                            } catch (err) {
+                              toast(err.message, 'err');
+                            }
+                          },
                         },
-                      },
-                      'Delete',
+                        'Run Tests',
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          class: 'btn btn-xs btn-ghost',
+                          onClick: async () => {
+                            await api(`/api/workspace/collections/${encodeURIComponent(col.id)}`, { method: 'DELETE' });
+                            toast(`Deleted collection "${col.name}"`, 'ok');
+                            await refreshWorkspace();
+                          },
+                        },
+                        'Delete',
+                      ),
                     ),
                   ),
                   reqRows,
@@ -216,6 +262,7 @@
               h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: refreshWorkspace }, 'Refresh'),
             ),
           ),
+          secretAuditBox,
         ),
       );
 
@@ -266,25 +313,65 @@
             { class: 'card' },
             h('h2', { class: 'card-title' }, 'Saved API Collections'),
             colListEl,
-            h('label', { class: 'field-label' }, 'Restore devanvil.json Workspace'),
+            runOutputBox,
+            h('label', { class: 'field-label' }, 'Restore devanvil.json or Encrypted .anvil Bundle'),
             importWsArea,
+            encPassIn,
             h(
-              'button',
-              {
-                type: 'button',
-                class: 'btn btn-sm',
-                onClick: async () => {
-                  try {
-                    await api('/api/workspace/import', { body: { json: importWsArea.value, replaceMocks: false } });
-                    importWsArea.value = '';
-                    toast('Workspace restored cleanly!', 'ok');
-                    await refreshWorkspace();
-                  } catch (err) {
-                    toast(err.message, 'err');
-                  }
+              'div',
+              { class: 'row' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn-sm',
+                  onClick: async () => {
+                    try {
+                      await api('/api/workspace/import', { body: { json: importWsArea.value, replaceMocks: false } });
+                      importWsArea.value = '';
+                      toast('Workspace restored cleanly!', 'ok');
+                      await refreshWorkspace();
+                    } catch (err) {
+                      toast(err.message, 'err');
+                    }
+                  },
                 },
-              },
-              'Import Workspace JSON',
+                'Import Plain JSON',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn-sm',
+                  onClick: async () => {
+                    try {
+                      const res = await api('/api/workspace/export-encrypted', { body: { passphrase: encPassIn.value } });
+                      await copyText(JSON.stringify(res.bundle, null, 2), 'Copied AES-256-GCM encrypted .anvil bundle!');
+                    } catch (err) {
+                      toast(err.message, 'err');
+                    }
+                  },
+                },
+                'Export Encrypted .anvil',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn-sm btn-primary',
+                  onClick: async () => {
+                    try {
+                      await api('/api/workspace/import-encrypted', { body: { bundle: importWsArea.value, passphrase: encPassIn.value } });
+                      importWsArea.value = '';
+                      toast('Decrypted & restored .anvil workspace!', 'ok');
+                      await refreshWorkspace();
+                    } catch (err) {
+                      toast(err.message, 'err');
+                    }
+                  },
+                },
+                'Decrypt & Import .anvil',
+              ),
             ),
           ),
         ),
@@ -399,6 +486,7 @@
         ['devanvil_llm_tokens', 'Offline BPE token/cost estimator + context compactor'],
         ['devanvil_generate_id', 'Batch RFC 9562 UUIDv7, UUIDv4, ULID, NanoID & API keys'],
         ['devanvil_cron_explain', 'Explain 5/6-field Cron + upcoming UTC schedules'],
+        ['devanvil_inspect_cert', 'Inspect PEM X.509 SSL/TLS certificates offline'],
       ];
 
       paneMcp.appendChild(
@@ -427,7 +515,7 @@
           h(
             'div',
             { class: 'card' },
-            h('h2', { class: 'card-title' }, '11 Offline MCP Tools Exposed to AI Agents'),
+            h('h2', { class: 'card-title' }, '12 Offline MCP Tools Exposed to AI Agents'),
             h(
               'div',
               { class: 'stack' },

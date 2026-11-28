@@ -1,0 +1,8 @@
+# DevAnvil Secret Guard ignore patterns (same glob syntax as .gitignore)
+# Synthetic demo/test fixtures intentionally used to verify secret detection rules:
+tests/
+examples/
+scripts/bench.mjs
+docs/playground.js
+src/ui/tools-pro.js
+src/ui/tools-data.js

@@ -9,6 +9,7 @@ import { openApiToMockRoutes, parseOpenApiSpec } from '../core/openapi.js';
 import { testRegex } from '../core/regex.js';
 import { analyzeEnvFile, formatSecretsAsSarif, scanDirectory, scanSecrets } from '../core/secrets.js';
 import { safeJsonParse } from '../core/security.js';
+import { inspectPemCertificates } from '../core/tls.js';
 
 export interface McpToolDefinition {
   name: string;
@@ -31,7 +32,7 @@ export interface JsonRpcResponse {
 }
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
-export const MCP_SERVER_VERSION = '1.2.0';
+export const MCP_SERVER_VERSION = '1.3.0';
 
 export const MCP_TOOLS: McpToolDefinition[] = [
   {
@@ -171,6 +172,17 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       required: ['expression'],
     },
   },
+  {
+    name: 'devanvil_inspect_cert',
+    description: 'Inspect one or more PEM-encoded X.509 SSL/TLS certificates completely offline (subject, issuer, SANs, expiry, warnings, SHA-256 fingerprint).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pem: { type: 'string', description: 'PEM certificate string containing -----BEGIN CERTIFICATE-----.' },
+      },
+      required: ['pem'],
+    },
+  },
 ];
 
 function reqString(args: Record<string, unknown>, key: string): string {
@@ -279,6 +291,11 @@ export function executeMcpTool(name: string, rawArgs: Record<string, unknown> | 
         description: describeCron(expr),
         nextRunsUtc: getNextCronRuns(expr, count),
       };
+    }
+
+    case 'devanvil_inspect_cert': {
+      const certs = inspectPemCertificates(reqString(args, 'pem'));
+      return { count: certs.length, certificates: certs };
     }
 
     default:

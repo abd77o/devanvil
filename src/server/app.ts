@@ -44,6 +44,7 @@ import {
 import { openApiToMockRoutes, parseOpenApiSpec } from '../core/openapi.js';
 import { PIPELINE_OPERATIONS, runPipeline, type PipelineStep } from '../core/pipeline.js';
 import { REGEX_PRESETS, testRegex } from '../core/regex.js';
+import { formatRunReportAsJunitXml, runCollection } from '../core/runner.js';
 import { analyzeEnvFile, scanSecrets } from '../core/secrets.js';
 import {
   assertSafeChannelName,
@@ -51,12 +52,14 @@ import {
   isOriginAllowed,
   safeJsonParse,
 } from '../core/security.js';
+import { inspectPemCertificates, inspectRemoteTls } from '../core/tls.js';
 import { executeProxyRequest, executeSseStreamRequest } from './http-proxy.js';
 import { MockStore, type MockRouteInput } from './mock-store.js';
 import { WebhookStore } from './webhook-store.js';
 import { WorkspaceStore } from './workspace-store.js';
+import { executeWebSocketProbe, GRAPHQL_INTROSPECTION_QUERY } from './ws-probe.js';
 
-export const DEVANVIL_VERSION = '1.2.0';
+export const DEVANVIL_VERSION = '1.3.0';
 
 export interface DevAnvilServerOptions {
   host?: string;
@@ -405,6 +408,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
           const resolved = interpolateRequestWithEnv(
             { method: reqMethod, url: targetUrl, headers: reqHeaders, body: reqBody },
             activeEnv.variables,
+            { processEnv: process.env },
           );
           reqMethod = resolved.method;
           targetUrl = resolved.url;
@@ -464,6 +468,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
           const resolved = interpolateRequestWithEnv(
             { method: reqMethod, url: targetUrl, headers: reqHeaders, body: reqBody },
             activeEnv.variables,
+            { processEnv: process.env },
           );
           targetUrl = resolved.url;
           reqHeaders = resolved.headers;
@@ -489,6 +494,103 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       return;
     }
 
+    // Live RFC 6455 WebSocket Probe (SSRF & DNS-pinning guarded)
+    if (method === 'POST' && pathname === '/api/proxy/ws') {
+      const body = await readJsonBody(req);
+      let targetUrl = asString(body.url);
+      let reqHeaders = asStringMap(body.headers) ?? {};
+      const activeEnv = body.useEnvironment !== false ? workspaceStore.getActiveEnvironment() : undefined;
+      if (activeEnv) {
+        const resolved = interpolateRequestWithEnv(
+          { method: 'GET', url: targetUrl, headers: reqHeaders, body: '' },
+          activeEnv.variables,
+          { processEnv: process.env },
+        );
+        targetUrl = resolved.url;
+        reqHeaders = resolved.headers;
+      }
+      const rawMessages = Array.isArray(body.messages)
+        ? (body.messages as unknown[]).map((m) => String(m ?? ''))
+        : asOptionalString(body.message)
+          ? [asString(body.message)]
+          : [];
+      const result = await executeWebSocketProbe(
+        {
+          url: targetUrl,
+          headers: reqHeaders,
+          messages: rawMessages,
+          maxMessages: asOptionalNumber(body.maxMessages),
+          maxDurationMs: asOptionalNumber(body.maxDurationMs),
+        },
+        { allowPrivate: allowPrivateProxy },
+      );
+      sendJson(res, 200, result, denyIframe);
+      return;
+    }
+
+    // GraphQL Studio Runner & Schema Introspection (SSRF guarded + env interpolation)
+    if (method === 'POST' && pathname === '/api/graphql') {
+      const body = await readJsonBody(req);
+      let targetUrl = asString(body.url);
+      let reqHeaders = asStringMap(body.headers) ?? {};
+      const query = body.introspect === true ? GRAPHQL_INTROSPECTION_QUERY : asString(body.query);
+      if (!query.trim()) {
+        sendJson(res, 400, { error: 'GraphQL query is required' }, denyIframe);
+        return;
+      }
+      let variables: unknown = undefined;
+      if (typeof body.variables === 'string' && body.variables.trim()) {
+        variables = safeJsonParse(body.variables);
+      } else if (body.variables && typeof body.variables === 'object') {
+        variables = body.variables;
+      }
+      const activeEnv = body.useEnvironment !== false ? workspaceStore.getActiveEnvironment() : undefined;
+      if (activeEnv) {
+        const resolved = interpolateRequestWithEnv(
+          { method: 'POST', url: targetUrl, headers: reqHeaders, body: '' },
+          activeEnv.variables,
+          { processEnv: process.env },
+        );
+        targetUrl = resolved.url;
+        reqHeaders = resolved.headers;
+      }
+      const payload = JSON.stringify({
+        query,
+        ...(variables !== undefined ? { variables } : {}),
+        ...(asOptionalString(body.operationName) ? { operationName: asString(body.operationName) } : {}),
+      });
+      const result = await executeProxyRequest(
+        {
+          method: 'POST',
+          url: targetUrl,
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...reqHeaders },
+          body: payload,
+          timeoutMs: asOptionalNumber(body.timeoutMs),
+        },
+        { allowPrivate: allowPrivateProxy },
+      );
+      sendJson(res, 200, result, denyIframe);
+      return;
+    }
+
+    // TLS / X.509 Certificate Inspector (Offline PEM + Live SSRF-guarded TLS Handshake)
+    if (method === 'POST' && pathname === '/api/tls/inspect-pem') {
+      const body = await readJsonBody(req);
+      const certificates = inspectPemCertificates(asString(body.pem));
+      sendJson(res, 200, { count: certificates.length, certificates }, denyIframe);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/tls/inspect-remote') {
+      const body = await readJsonBody(req);
+      const report = await inspectRemoteTls(asString(body.target), {
+        port: asOptionalNumber(body.port),
+        allowPrivate: allowPrivateProxy,
+        timeoutMs: asOptionalNumber(body.timeoutMs),
+      });
+      sendJson(res, 200, report, denyIframe);
+      return;
+    }
+
     // Git-Native Workspace, Environments, Collections & Importers (Postman / HAR / .http)
     if (method === 'GET' && pathname === '/api/workspace') {
       sendJson(
@@ -497,7 +599,67 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
         {
           persistent: workspaceStore.isPersistent(),
           filePath: workspaceStore.getFilePath() ?? null,
+          localOverridesPath: workspaceStore.getLocalOverridesPath() ?? null,
+          secretWarnings: workspaceStore.auditWorkspaceSecrets(),
           workspace: workspaceStore.getSnapshot(mockStore.list()),
+        },
+        denyIframe,
+      );
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/workspace/export-encrypted') {
+      const body = await readJsonBody(req);
+      const bundle = workspaceStore.exportEncryptedBundle(asString(body.passphrase), mockStore.list());
+      sendJson(res, 200, { bundle }, denyIframe);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/workspace/import-encrypted') {
+      const body = await readJsonBody(req);
+      const raw = typeof body.bundle === 'string' ? body.bundle : JSON.stringify(body.bundle ?? {});
+      const loaded = workspaceStore.importEncryptedBundle(raw, asString(body.passphrase));
+      if (loaded.mockRoutes.length > 0) {
+        mockStore.importRoutes(loaded.mockRoutes, Boolean(body.replaceMocks));
+      }
+      sendJson(
+        res,
+        200,
+        {
+          workspace: workspaceStore.getSnapshot(mockStore.list()),
+          secretWarnings: workspaceStore.auditWorkspaceSecrets(),
+        },
+        denyIframe,
+      );
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/workspace/run') {
+      const body = await readJsonBody(req);
+      const snap = workspaceStore.getSnapshot(mockStore.list());
+      const colId = asOptionalString(body.collectionId);
+      const col = colId
+        ? snap.collections.find((c) => c.id === colId || c.name === colId)
+        : snap.collections[0];
+      if (!col) {
+        sendJson(res, 404, { error: 'Collection not found in workspace' }, denyIframe);
+        return;
+      }
+      const envId = asOptionalString(body.environmentId);
+      const activeEnv = envId
+        ? snap.environments.find((e) => e.id === envId || e.name === envId)
+        : workspaceStore.getActiveEnvironment();
+      const report = await runCollection(col, {
+        environmentName: activeEnv?.name,
+        variables: activeEnv?.variables ?? {},
+        processEnv: process.env,
+        allowPrivate: allowPrivateProxy,
+        timeoutMs: asOptionalNumber(body.timeoutMs),
+        stopOnFailure: Boolean(body.stopOnFailure),
+      });
+      sendJson(
+        res,
+        200,
+        {
+          report,
+          ...(body.includeJunit === true ? { junitXml: formatRunReportAsJunitXml(report) } : {}),
         },
         denyIframe,
       );
@@ -510,7 +672,15 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       if (loaded.mockRoutes.length > 0) {
         mockStore.importRoutes(loaded.mockRoutes, Boolean(body.replaceMocks));
       }
-      sendJson(res, 200, { workspace: workspaceStore.getSnapshot(mockStore.list()) }, denyIframe);
+      sendJson(
+        res,
+        200,
+        {
+          workspace: workspaceStore.getSnapshot(mockStore.list()),
+          secretWarnings: workspaceStore.auditWorkspaceSecrets(),
+        },
+        denyIframe,
+      );
       return;
     }
     if (method === 'POST' && pathname === '/api/workspace/environments') {
@@ -520,7 +690,16 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
         name: asString(body.name),
         variables: asStringMap(body.variables) ?? {},
       });
-      sendJson(res, 201, { environment: env, workspace: workspaceStore.getSnapshot(mockStore.list()) }, denyIframe);
+      sendJson(
+        res,
+        201,
+        {
+          environment: env,
+          workspace: workspaceStore.getSnapshot(mockStore.list()),
+          secretWarnings: workspaceStore.auditWorkspaceSecrets(),
+        },
+        denyIframe,
+      );
       return;
     }
     if (method === 'POST' && pathname === '/api/workspace/environments/active') {
