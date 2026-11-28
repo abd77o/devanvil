@@ -487,6 +487,8 @@
         ['devanvil_generate_id', 'Batch RFC 9562 UUIDv7, UUIDv4, ULID, NanoID & API keys'],
         ['devanvil_cron_explain', 'Explain 5/6-field Cron + upcoming UTC schedules'],
         ['devanvil_inspect_cert', 'Inspect PEM X.509 SSL/TLS certificates offline'],
+        ['devanvil_explain_sql', 'Analyze Postgres/SQLite EXPLAIN plans & detect bottlenecks'],
+        ['devanvil_analyze_logs', 'NDJSON/log error fingerprinting, P95 latency & secret leak check'],
       ];
 
       paneMcp.appendChild(
@@ -515,7 +517,7 @@
           h(
             'div',
             { class: 'card' },
-            h('h2', { class: 'card-title' }, '12 Offline MCP Tools Exposed to AI Agents'),
+            h('h2', { class: 'card-title' }, '14 Offline MCP Tools Exposed to AI Agents'),
             h(
               'div',
               { class: 'stack' },

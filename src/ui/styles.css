@@ -649,6 +649,33 @@ input:focus, select:focus, textarea:focus {
 }
 .tree-path-btn:hover { color: var(--text); border-color: var(--accent); }
 
+.hist-row {
+  display: grid;
+  grid-template-columns: 140px 1fr 110px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.hist-label { color: var(--text-muted); text-align: right; }
+.hist-val { color: var(--text); }
+.heat-track {
+  height: 8px;
+  width: 100%;
+  border-radius: 99px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.heat-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--accent), var(--ok));
+  transition: width 0.25s ease;
+}
+.heat-fill.heat-hot {
+  background: linear-gradient(90deg, var(--warn), var(--err));
+}
+
 .mobile-menu, .mobile-close { display: none; }
 @media (max-width: 920px) {
   .app-shell { grid-template-columns: 1fr; }

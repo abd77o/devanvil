@@ -31,11 +31,17 @@ Our goal is to make **DevAnvil** the undisputed #1 offline-first, zero-dependenc
 - [x] **Studio #15 — TLS / X.509 Certificate Inspector (Offline PEM + Live TLS + MCP tool #12)**, **GraphQL Studio + Introspection** & **RFC 6455 WebSocket Live Tester**
 - [x] **GitHub Pages Live Playground Sync**: Interactive JSON Tree Explorer & Postman/HAR/`.http` -> `devanvil.json` + MCP Config
 
-## v2.0 — Ecosystem (Contributions Welcome!)
-- [ ] **Publish to npm, Homebrew & Docker Hub** (`npx devanvil serve`)
-- [ ] **GitHub Actions CI Marketplace Action** (`devanvil-action` for zero-dep SARIF secret, `.env` & API Collection checks)
-- [ ] **Zero-Trust Local Plugin API** (load community studios from `~/.devanvil/plugins`)
-- [ ] **Standalone Single-Binary Releases** (Node SEA / Tauri lightweight desktop shell)
-- [ ] **SQLite / Postgres Explain-Plan Visualizer** (paste `EXPLAIN ANALYZE` JSON -> interactive flame/tree chart)
+## v2.0 — The Sovereign Developer Platform (Shipped!)
+- [x] **Concurrent HTTP Load & Latency Benchmarker (`devanvil load`)** — RPS, P50/P90/P95/P99, throughput & histogram with SSRF guard
+- [x] **PostgreSQL & SQLite EXPLAIN ANALYZE Visualizer (`devanvil explain` + MCP #13)** — Exclusive node heat tree & automatic bottleneck insights
+- [x] **Structured Log Analyzer & Error Fingerprinting (`devanvil logs` + MCP #14)** — NDJSON/text log stats, P95 latency & leaked secret detection
+- [x] **Zero-Trust Sandboxed Local Plugin API (`~/.devanvil/plugins`)** — Isolated `node:vm` execution (no `fs`/`process`/network, 500ms CPU cap) + `devanvil plugins scaffold`
+- [x] **Collection Runner Request Chaining (`extract`)** — Chain auth tokens & headers across multi-step API test suites
+- [x] **Single Executable Binary Builder (`npm run build:sea`)** + **Composite GitHub Action (`docs/github-action/action.yml`)**
+
+## v2.1+ — Distribution & Next Frontiers
+- [ ] **Publish to npm Registry, Homebrew Tap & GHCR/Docker Hub** (`npx devanvil serve`)
+- [ ] **gRPC / Protobuf Local Studio** (zero-dep wire inspector + `.proto` schema explorer)
+- [ ] **Lightweight Native Desktop Shell** (macOS / Windows / Linux tray icon)
 
 Have an idea? Open a [Feature Request](https://github.com/abd77o/devanvil/issues/new?template=feature_request.md)!

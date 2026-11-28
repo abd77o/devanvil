@@ -2,6 +2,22 @@
 
 All notable changes to **DevAnvil** are documented in this file.
 
+## [2.0.0] - 2026-11-28
+
+### Added — The Sovereign Developer Platform (17 Studios · 14 MCP Tools · 0 Runtime Deps)
+- **Studio #16 — HTTP Load Benchmarker (k6-lite) & SQL EXPLAIN Visualizer**:
+  - **Concurrent HTTP Load & Latency Benchmarker** (`src/server/load-tester.ts`, `POST /api/load-test`, `devanvil load <url> -c 10 -n 100`): Measures RPS, throughput (KB/s), Min/Mean/P50/P90/P95/P99/Max latency, status code breakdown, and 6-bucket visual histogram — fully protected by **SSRF & DNS-Pinning**.
+  - **PostgreSQL & SQLite EXPLAIN ANALYZE Visualizer** (`src/core/sql-explain.ts`, `POST /api/sql/explain`, `devanvil explain`, **MCP Tool #13 `devanvil_explain_sql`**): Computes node exclusive times (`%` heat bars) and automatically flags **Full Table Seq Scans**, **Disk Sorts**, **Cardinality Misestimates (10x+)**, **High Nested Loops**, and **SQLite Temp B-Tree Sorts**.
+- **Studio #17 — Structured Log Analyzer & Zero-Trust Local Plugins**:
+  - **Structured Log & Error Fingerprint Analyzer** (`src/core/log-analyzer.ts`, `POST /api/logs/analyze`, `devanvil logs`, **MCP Tool #14 `devanvil_analyze_logs`**): Parses NDJSON/JSONL/Pino/Winston/Nginx/Syslog logs offline, normalizes UUIDs/IPs/timestamps/durations to deduplicate error fingerprints, calculates latency P50/P95/P99, and counts accidentally logged secrets.
+  - **Zero-Trust Sandboxed Local Plugin API** (`src/server/plugin-loader.ts`, `~/.devanvil/plugins`, `/api/plugins*`, `devanvil plugins <list|scaffold|run>`): Build custom local plugins executed inside an isolated `node:vm` sandbox (NO `require`, NO `fs`, NO `process`, NO network, 500ms CPU timeout).
+- **Collection Runner Request Chaining (`extract`)**: Extract values via `jsonPath` or response `header` from step N (e.g. `POST /auth/login` -> `TOKEN`) and automatically inject `{{TOKEN}}` into subsequent requests in `devanvil run`!
+- **Ecosystem & Distribution**:
+  - Added Node.js Single Executable Application builder (`scripts/build-sea.mjs` / `npm run build:sea`).
+  - Added drop-in composite GitHub Action (`docs/github-action/action.yml`) for zero-dep Secret SARIF, `.env` drift, and Collection Runner CI checks.
+  - Synced GitHub Pages Live Playground (`docs/`) with an interactive **SQL EXPLAIN Visualizer** (`v2.0`).
+- **Verification**: **44 / 44 tests passing** (including adversarial VM sandbox escape & infinite-loop abort tests), `175.9 kB` packed npm tarball, `0` runtime dependencies.
+
 ## [1.3.0] - 2026-11-28
 
 ### Added — Phase 1 (Gap Fixes & Production Hardening)

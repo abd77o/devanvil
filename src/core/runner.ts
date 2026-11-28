@@ -26,6 +26,7 @@ export interface RequestRunResult {
   passed: boolean;
   error?: string;
   assertions: AssertionResult[];
+  extracted?: Record<string, string>;
 }
 
 export interface CollectionRunReport {
@@ -161,7 +162,8 @@ export async function runCollection(
 ): Promise<CollectionRunReport> {
   const startedAt = new Date().toISOString();
   const suiteStart = performance.now();
-  const vars = options.variables ?? {};
+  // Clone variable map so request chaining (`extract`) mutates only this run
+  const vars: Record<string, string> = { ...(options.variables ?? {}) };
   const results: RequestRunResult[] = [];
 
   for (const req of collection.requests) {
@@ -185,6 +187,41 @@ export async function runCollection(
       );
 
       const latencyMs = Math.round((performance.now() - reqStart) * 10) / 10;
+
+      // Request Chaining: extract variables from JSONPath or response headers for subsequent requests
+      const extracted: Record<string, string> = {};
+      if (Array.isArray(req.extract) && req.extract.length > 0) {
+        let parsedBody: unknown;
+        let bodyParsed = false;
+        for (const ext of req.extract) {
+          const varName = ext.variable?.trim();
+          if (!varName || /^(?:__proto__|constructor|prototype)$/.test(varName)) continue;
+          if (ext.source === 'header') {
+            const targetHdr = ext.expression.toLowerCase();
+            const hit = Object.entries(resp.headers).find(([k]) => k.toLowerCase() === targetHdr);
+            if (hit) {
+              vars[varName] = hit[1];
+              extracted[varName] = hit[1];
+            }
+          } else if (ext.source === 'jsonPath') {
+            try {
+              if (!bodyParsed) {
+                parsedBody = safeJsonParse<unknown>(resp.body);
+                bodyParsed = true;
+              }
+              const matches = queryJsonPath(parsedBody, ext.expression);
+              if (matches.length > 0 && matches[0] !== undefined && matches[0] !== null) {
+                const val = typeof matches[0] === 'string' ? matches[0] : JSON.stringify(matches[0]);
+                vars[varName] = val;
+                extracted[varName] = val;
+              }
+            } catch {
+              // Ignore non-JSON body on extraction
+            }
+          }
+        }
+      }
+
       const assertionsToRun: RequestAssertion[] =
         req.assertions && req.assertions.length > 0
           ? req.assertions
@@ -208,6 +245,7 @@ export async function runCollection(
         latencyMs,
         passed,
         assertions: assertionResults,
+        ...(Object.keys(extracted).length > 0 ? { extracted } : {}),
       });
 
       if (!passed && options.stopOnFailure) break;

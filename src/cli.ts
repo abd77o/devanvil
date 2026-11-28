@@ -21,6 +21,7 @@ import { decodeText, encodeText, type EncodingCodec } from './core/encoding.js';
 import { importHarArchive, importHttpFile, importPostmanCollection } from './core/importers.js';
 import { decodeJwt, signJwt, verifyJwt, type JwtAlgorithm } from './core/jwt.js';
 import { analyzeLlmText, compactContextText } from './core/llm-tokens.js';
+import { analyzeLogs } from './core/log-analyzer.js';
 import { calculateCidr, checkColorContrast, parseChmod } from './core/network.js';
 import { openApiToMockRoutes, parseOpenApiSpec } from './core/openapi.js';
 import { runPipeline, type PipelineOpId, type PipelineStep } from './core/pipeline.js';
@@ -28,9 +29,12 @@ import { testRegex } from './core/regex.js';
 import { formatRunReportAsJunitXml, runCollection } from './core/runner.js';
 import { analyzeEnvFile, formatSecretsAsSarif, scanDirectory, scanGitStaged, scanSecrets } from './core/secrets.js';
 import { safeJsonParse } from './core/security.js';
+import { analyzeSqlExplain } from './core/sql-explain.js';
 import { inspectPemCertificates, inspectRemoteTls } from './core/tls.js';
 import { createDevAnvilServer, DEVANVIL_VERSION } from './server/app.js';
+import { executeLoadTest } from './server/load-tester.js';
 import { startMcpStdioServer } from './server/mcp.js';
+import { PluginLoader } from './server/plugin-loader.js';
 import { WorkspaceStore } from './server/workspace-store.js';
 
 const VERSION = DEVANVIL_VERSION;
@@ -149,11 +153,13 @@ ${c.bold('EXAMPLES')}
   devanvil serve --port 4321 --workspace ./devanvil.json
   devanvil mcp
   devanvil run devanvil.json --env Staging --junit report.xml
+  devanvil load https://httpbin.org/get -c 10 -n 50
+  devanvil explain query-plan.json
+  cat app.log | devanvil logs
+  devanvil plugins scaffold my-formatter
   devanvil tls example.com
   devanvil scan --staged --sarif
   devanvil openapi petstore.yaml --serve --port 4321
-  cat .env | devanvil scan --redact
-  devanvil tokens README.md
   devanvil id uuidv7 --count 5
 `);
 }
@@ -181,12 +187,16 @@ async function main(): Promise<void> {
       typeof (flags.workspace ?? flags.w) === 'string'
         ? String(flags.workspace ?? flags.w)
         : process.env.DEVANVIL_WORKSPACE || undefined;
+    const pluginsDir =
+      typeof flags['plugins-dir'] === 'string'
+        ? String(flags['plugins-dir'])
+        : process.env.DEVANVIL_PLUGINS_DIR || undefined;
 
     if (!Number.isInteger(port) || port < 0 || port > 65535) {
       throw new Error(`Invalid port: ${port}`);
     }
 
-    const app = createDevAnvilServer({ host, port, allowPrivateProxy, denyIframe, workspaceFile });
+    const app = createDevAnvilServer({ host, port, allowPrivateProxy, denyIframe, workspaceFile, pluginsDir });
     const info = await app.start();
 
     console.log('');
@@ -201,7 +211,7 @@ async function main(): Promise<void> {
     console.log(
       `  ${c.bold('SSRF Guard:')}    ${allowPrivateProxy ? c.amber('PERMISSIVE (--allow-private-proxy)') : c.green('STRICT (private IPs blocked)')}`,
     );
-    console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies · 15 studios')}`);
+    console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies · 17 studios')}`);
     console.log('');
 
     const shutdown = () => {
@@ -274,6 +284,61 @@ async function main(): Promise<void> {
     console.log(JSON.stringify(report, null, 2));
     if (report.leaf.expired) process.exitCode = 1;
     return;
+  }
+
+  if (cmd === 'load') {
+    const targetUrl = positionals[1];
+    if (!targetUrl) {
+      throw new Error('Usage: devanvil load <url> [-c 10] [-n 50] [--method GET] [--allow-private]');
+    }
+    const report = await executeLoadTest(
+      {
+        method: String(flags.method ?? flags.m ?? 'GET'),
+        url: targetUrl,
+        totalRequests: Number(flags.n ?? flags.requests ?? 50),
+        concurrency: Number(flags.c ?? flags.concurrency ?? 10),
+        body: typeof flags.body === 'string' ? flags.body : undefined,
+      },
+      { allowPrivate: Boolean(flags['allow-private'] || flags['allow-private-proxy']) },
+    );
+    console.log(JSON.stringify(report, null, 2));
+    if (report.failedRequests > 0) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'explain') {
+    const raw = await readTextOrFile(positionals[1]);
+    console.log(JSON.stringify(analyzeSqlExplain(raw), null, 2));
+    return;
+  }
+
+  if (cmd === 'logs') {
+    const raw = await readTextOrFile(positionals[1]);
+    console.log(JSON.stringify(analyzeLogs(raw), null, 2));
+    return;
+  }
+
+  if (cmd === 'plugins') {
+    const sub = positionals[1] ?? 'list';
+    const loader = new PluginLoader(typeof flags.dir === 'string' ? flags.dir : undefined);
+    if (sub === 'list') {
+      console.log(JSON.stringify({ pluginsDir: loader.getPluginsDir(), plugins: loader.listPlugins() }, null, 2));
+      return;
+    }
+    if (sub === 'scaffold') {
+      const id = positionals[2];
+      if (!id) throw new Error('Usage: devanvil plugins scaffold <plugin-id> [--dir path]');
+      console.log(JSON.stringify(loader.scaffoldPlugin(id), null, 2));
+      return;
+    }
+    if (sub === 'run') {
+      const id = positionals[2];
+      if (!id) throw new Error('Usage: devanvil plugins run <plugin-id> [input-or-file]');
+      const input = await readTextOrFile(positionals[3]);
+      console.log(JSON.stringify(loader.runPlugin(id, input), null, 2));
+      return;
+    }
+    throw new Error('Usage: devanvil plugins <list|scaffold|run> ...');
   }
 
   if (cmd === 'import') {

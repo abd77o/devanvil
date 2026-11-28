@@ -5,10 +5,12 @@ import { generateApiKey, generateNanoId, generateUlid, generateUuidV4, generateU
 import { diffJsonSemantic, diffText } from '../core/diff.js';
 import { decodeJwt, verifyJwt, type JwtAlgorithm } from '../core/jwt.js';
 import { analyzeLlmText, compactContextText } from '../core/llm-tokens.js';
+import { analyzeLogs } from '../core/log-analyzer.js';
 import { openApiToMockRoutes, parseOpenApiSpec } from '../core/openapi.js';
 import { testRegex } from '../core/regex.js';
 import { analyzeEnvFile, formatSecretsAsSarif, scanDirectory, scanSecrets } from '../core/secrets.js';
 import { safeJsonParse } from '../core/security.js';
+import { analyzeSqlExplain } from '../core/sql-explain.js';
 import { inspectPemCertificates } from '../core/tls.js';
 
 export interface McpToolDefinition {
@@ -32,7 +34,7 @@ export interface JsonRpcResponse {
 }
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
-export const MCP_SERVER_VERSION = '1.3.0';
+export const MCP_SERVER_VERSION = '2.0.0';
 
 export const MCP_TOOLS: McpToolDefinition[] = [
   {
@@ -183,6 +185,28 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       required: ['pem'],
     },
   },
+  {
+    name: 'devanvil_explain_sql',
+    description: 'Analyze PostgreSQL EXPLAIN (ANALYZE, FORMAT JSON) or SQLite EXPLAIN QUERY PLAN output offline to compute exclusive node times and detect bottlenecks (Seq Scan, Disk Sort, Cardinality Drift).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'PostgreSQL EXPLAIN JSON or SQLite EXPLAIN QUERY PLAN text.' },
+      },
+      required: ['input'],
+    },
+  },
+  {
+    name: 'devanvil_analyze_logs',
+    description: 'Analyze NDJSON/JSONL or text application/server logs offline: level breakdown, HTTP status classes, latency P50/P95/P99, deduplicated error fingerprints, and leaked secret count.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Raw log lines (NDJSON, Pino, Winston, Nginx, or plain text).' },
+      },
+      required: ['input'],
+    },
+  },
 ];
 
 function reqString(args: Record<string, unknown>, key: string): string {
@@ -297,6 +321,12 @@ export function executeMcpTool(name: string, rawArgs: Record<string, unknown> | 
       const certs = inspectPemCertificates(reqString(args, 'pem'));
       return { count: certs.length, certificates: certs };
     }
+
+    case 'devanvil_explain_sql':
+      return analyzeSqlExplain(reqString(args, 'input'));
+
+    case 'devanvil_analyze_logs':
+      return analyzeLogs(reqString(args, 'input'));
 
     default:
       throw new Error(`Unknown MCP tool: "${name}"`);

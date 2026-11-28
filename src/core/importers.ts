@@ -7,6 +7,12 @@ export interface RequestAssertion {
   target?: string; // header name or JSONPath expression
 }
 
+export interface RequestExtraction {
+  variable: string;
+  source: 'jsonPath' | 'header';
+  expression: string;
+}
+
 export interface SavedApiRequest {
   id: string;
   name: string;
@@ -17,6 +23,7 @@ export interface SavedApiRequest {
   body?: string;
   notes?: string;
   assertions?: RequestAssertion[];
+  extract?: RequestExtraction[];
 }
 
 export interface ImportCollectionResult {

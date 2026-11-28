@@ -15,6 +15,8 @@ export * from './core/llm-tokens.js';
 export * from './core/importers.js';
 export * from './core/tls.js';
 export * from './core/runner.js';
+export * from './core/sql-explain.js';
+export * from './core/log-analyzer.js';
 export { createDevAnvilServer, DEVANVIL_VERSION, type DevAnvilInstance, type DevAnvilServerOptions } from './server/app.js';
 export {
   executeProxyRequest,
@@ -25,11 +27,24 @@ export {
   type SseStreamResult,
 } from './server/http-proxy.js';
 export {
+  executeLoadTest,
+  type LatencyBucket,
+  type LoadTestInput,
+  type LoadTestReport,
+} from './server/load-tester.js';
+export {
   executeWebSocketProbe,
   GRAPHQL_INTROSPECTION_QUERY,
   type WsProbeMessage,
   type WsProbeResult,
 } from './server/ws-probe.js';
+export {
+  getDefaultPluginsDir,
+  PluginLoader,
+  type DevAnvilPluginManifest,
+  type LoadedPluginSummary,
+  type PluginRunResult,
+} from './server/plugin-loader.js';
 export { MockStore, type MockRoute, type MockRouteInput } from './server/mock-store.js';
 export { WebhookStore, type WebhookEvent } from './server/webhook-store.js';
 export {

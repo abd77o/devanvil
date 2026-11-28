@@ -1261,13 +1261,111 @@ components:
       },
     },
     {
+      id: 'sql-explain-demo',
+      group: 'Pro Studios',
+      name: 'SQL EXPLAIN Visualizer',
+      icon: '🔥',
+      badge: 'v2.0',
+      subtitle: 'Paste Postgres EXPLAIN (FORMAT JSON) or SQLite Plan to detect Seq Scans, Disk Sorts & Cardinality Drift',
+      keywords: ['sql', 'explain', 'postgres', 'sqlite', 'index', 'query', 'performance'],
+      render(root) {
+        const sample = JSON.stringify(
+          [
+            {
+              'Planning Time': 0.42,
+              'Execution Time': 142.8,
+              Plan: {
+                'Node Type': 'Sort',
+                'Sort Method': 'external merge Disk',
+                'Actual Total Time': 141.9,
+                'Actual Rows': 2500,
+                'Plan Rows': 2500,
+                'Actual Loops': 1,
+                Plans: [
+                  {
+                    'Node Type': 'Seq Scan',
+                    'Relation Name': 'orders',
+                    Filter: "(status = 'pending')",
+                    'Rows Removed by Filter': 97500,
+                    'Actual Total Time': 88.4,
+                    'Actual Rows': 2500,
+                    'Plan Rows': 120,
+                    'Actual Loops': 1,
+                  },
+                ],
+              },
+            },
+          ],
+          null,
+          2,
+        );
+        const rawIn = h('textarea', { rows: 11, value: sample });
+        const insightsBox = h('div', { class: 'stack' });
+
+        function analyze() {
+          insightsBox.textContent = '';
+          const txt = rawIn.value.trim();
+          try {
+            if (txt.startsWith('[') || txt.startsWith('{')) {
+              const parsed = JSON.parse(txt);
+              const top = Array.isArray(parsed) ? parsed[0] : parsed;
+              const findings = [];
+              const walk = (n) => {
+                if (!n || typeof n !== 'object') return;
+                if (n['Node Type'] === 'Seq Scan' && ((n['Actual Rows'] || 0) >= 1000 || (n['Rows Removed by Filter'] || 0) >= 500)) {
+                  findings.push(['fail', `Full Table Sequential Scan on ${n['Relation Name'] || 'table'} — Add an index for ${n.Filter || 'filter columns'}`]);
+                }
+                if (n['Sort Method'] && /disk/i.test(n['Sort Method'])) {
+                  findings.push(['fail', `Sort Spilled to Disk (${n['Sort Method']}) — Increase work_mem or index ORDER BY`]);
+                }
+                if (n['Plan Rows'] && n['Actual Rows'] && Math.max(n['Actual Rows'] / n['Plan Rows'], n['Plan Rows'] / n['Actual Rows']) >= 10) {
+                  findings.push(['warn', `Cardinality Misestimate on ${n['Node Type']}: planned ${n['Plan Rows']}, actual ${n['Actual Rows']} — Run ANALYZE`]);
+                }
+                if (Array.isArray(n.Plans)) n.Plans.forEach(walk);
+              };
+              walk(top.Plan || top);
+              if (!findings.length) findings.push(['pass', 'No critical anti-patterns detected in PostgreSQL plan!']);
+              for (const [cls, msg] of findings) insightsBox.appendChild(h('div', { class: `finding ${cls}` }, msg));
+            } else {
+              const lines = txt.split(/\r?\n/).filter(Boolean);
+              let hits = 0;
+              for (const l of lines) {
+                if (/\bSCAN\b/i.test(l) && !/USING (?:COVERING )?INDEX/i.test(l)) {
+                  hits++;
+                  insightsBox.appendChild(h('div', { class: 'finding fail' }, `SQLite Full Table Scan: ${l.trim()}`));
+                }
+                if (/USE TEMP B-TREE/i.test(l)) {
+                  hits++;
+                  insightsBox.appendChild(h('div', { class: 'finding warn' }, `Temp B-Tree Sort: ${l.trim()}`));
+                }
+              }
+              if (!hits) insightsBox.appendChild(h('div', { class: 'finding pass' }, 'SQLite query plan uses indexes cleanly!'));
+            }
+          } catch (err) {
+            insightsBox.appendChild(h('div', { class: 'finding fail' }, `Parse error: ${err.message}`));
+          }
+        }
+        rawIn.addEventListener('input', analyze);
+        analyze();
+
+        root.appendChild(
+          h(
+            'div',
+            { class: 'grid-2' },
+            h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'EXPLAIN Input (Postgres JSON or SQLite Text)'), rawIn),
+            h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Automated Bottleneck Insights'), insightsBox),
+          ),
+        );
+      },
+    },
+    {
       id: 'local-mode',
       group: 'Unlock Local Server',
       icon: '⚡',
-      name: 'Full 15-Studio Local Mode',
-      badge: 'Local',
-      subtitle: 'Run DevAnvil v1.3 locally to unlock CORS-Free Proxy, Collection Runner, TLS/GraphQL/WebSocket & 12-Tool MCP Server',
-      keywords: ['api', 'mock', 'webhook', 'sse', 'proxy', 'install', 'cli', 'mcp', 'tls', 'websocket'],
+      name: 'Full 17-Studio Local Mode',
+      badge: 'v2.0',
+      subtitle: 'Run DevAnvil v2.0 locally: HTTP Load Benchmarker, Zero-Trust Plugins, Collection Runner (Chaining + JUnit), TLS/GraphQL/WS & 14-Tool MCP Server',
+      keywords: ['api', 'mock', 'webhook', 'sse', 'proxy', 'install', 'cli', 'mcp', 'tls', 'websocket', 'load', 'plugin'],
       render(root) {
         const oneLiner = 'curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/main/install.sh | bash';
         const dockerCmd = 'git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d';
@@ -1278,11 +1376,11 @@ components:
             h(
               'div',
               { class: 'card' },
-              h('h2', { class: 'card-title' }, 'Why Run DevAnvil v1.3 Locally?'),
-              h('div', { class: 'finding pass' }, 'Built-In Zero-Dep MCP Server (devanvil mcp) exposing 12 offline tools to Claude Code, Cursor & Windsurf'),
-              h('div', { class: 'finding pass' }, 'Git-Native devanvil.json Workspaces ({{env.VAR}} + devanvil.local.json + AES-256-GCM .anvil bundles) & Collection Runner (devanvil run --junit)'),
-              h('div', { class: 'finding pass' }, 'CORS-Free API Studio + Record-as-Mock + Live SSE Stream Tester (TTFT) + GraphQL + RFC 6455 WebSocket + X.509/TLS Inspector'),
-              h('div', { class: 'finding pass' }, 'Full-Repo & Git Staged Secret Scanner (devanvil scan --staged --sarif) + OpenAPI -> Live /mock/* Server'),
+              h('h2', { class: 'card-title' }, 'Why Run DevAnvil v2.0 Locally?'),
+              h('div', { class: 'finding pass' }, 'Built-In Zero-Dep MCP Server (devanvil mcp) exposing 14 offline tools to Claude Code, Cursor & Windsurf'),
+              h('div', { class: 'finding pass' }, 'Concurrent HTTP Load Benchmarker (devanvil load — RPS, P50/P90/P95/P99 & Histogram) + SQL EXPLAIN Visualizer + Log Fingerprinting'),
+              h('div', { class: 'finding pass' }, 'Zero-Trust VM Local Plugin API (~/.devanvil/plugins) + Collection Runner with Request Chaining & JUnit XML (devanvil run)'),
+              h('div', { class: 'finding pass' }, 'Git-Native Workspaces ({{env.VAR}} + .anvil AES-256-GCM) + CORS-Free API/SSE/GraphQL/WebSocket/TLS + SARIF Secret Scanner'),
             ),
             h(
               'div',

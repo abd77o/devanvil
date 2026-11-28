@@ -1,6 +1,8 @@
 import { performance } from 'node:perf_hooks';
 import {
   analyzeLlmText,
+  analyzeLogs,
+  analyzeSqlExplain,
   convertData,
   createDevAnvilServer,
   DEVANVIL_VERSION,
@@ -75,6 +77,15 @@ const samplePostman = JSON.stringify({
   ],
 });
 
+const sampleExplain = JSON.stringify([
+  {
+    'Planning Time': 0.4,
+    'Execution Time': 95.0,
+    Plan: { 'Node Type': 'Seq Scan', 'Relation Name': 'orders', 'Actual Total Time': 94.2, 'Actual Rows': 2000, 'Plan Rows': 100, 'Actual Loops': 1 },
+  },
+]);
+const sampleLogs = '{"level":"error","msg":"Timeout 550e8400-e29b-41d4-a716-446655440000 after 500ms","status":503,"latencyMs":500}\n'.repeat(20);
+
 const results = [
   bench('UUIDv7 generation (RFC 9562)', 50_000, () => generateUuidV7()),
   bench('JWT HS256 verify (timing-safe)', 10_000, () => verifyJwt(sampleJwt, 'bench-secret-key')),
@@ -86,6 +97,8 @@ const results = [
   bench('Secret Scanner + Redaction (18 rules)', 2_000, () => scanSecrets(sampleSecretLog)),
   bench('OpenAPI 3.0 YAML -> Mock synthesis', 2_000, () => parseOpenApiSpec(sampleOpenApi)),
   bench('Postman v2.1 Import -> Requests + Mocks', 5_000, () => importPostmanCollection(samplePostman)),
+  bench('SQL EXPLAIN Plan + Bottleneck Analyzer', 10_000, () => analyzeSqlExplain(sampleExplain)),
+  bench('Structured Log Fingerprinting (20 lines)', 5_000, () => analyzeLogs(sampleLogs)),
   bench('MCP JSON-RPC Tool Call (UUIDv7 batch)', 20_000, () => handleMcpMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'devanvil_generate_id', arguments: { kind: 'uuidv7', count: 5 } } })),
   bench('LLM Token Estimator (~2.5k tokens)', 1_000, () => analyzeLlmText(samplePrompt)),
   bench('3-step Pipeline (trim -> sort -> yaml)', 2_000, () => runPipeline(sampleJson, [{ op: 'trim' }, { op: 'json_sort' }, { op: 'json_to_yaml' }])),

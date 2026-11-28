@@ -43,6 +43,7 @@ import {
 } from '../core/network.js';
 import { openApiToMockRoutes, parseOpenApiSpec } from '../core/openapi.js';
 import { PIPELINE_OPERATIONS, runPipeline, type PipelineStep } from '../core/pipeline.js';
+import { analyzeLogs } from '../core/log-analyzer.js';
 import { REGEX_PRESETS, testRegex } from '../core/regex.js';
 import { formatRunReportAsJunitXml, runCollection } from '../core/runner.js';
 import { analyzeEnvFile, scanSecrets } from '../core/secrets.js';
@@ -52,14 +53,17 @@ import {
   isOriginAllowed,
   safeJsonParse,
 } from '../core/security.js';
+import { analyzeSqlExplain } from '../core/sql-explain.js';
 import { inspectPemCertificates, inspectRemoteTls } from '../core/tls.js';
 import { executeProxyRequest, executeSseStreamRequest } from './http-proxy.js';
+import { executeLoadTest } from './load-tester.js';
 import { MockStore, type MockRouteInput } from './mock-store.js';
+import { PluginLoader } from './plugin-loader.js';
 import { WebhookStore } from './webhook-store.js';
 import { WorkspaceStore } from './workspace-store.js';
 import { executeWebSocketProbe, GRAPHQL_INTROSPECTION_QUERY } from './ws-probe.js';
 
-export const DEVANVIL_VERSION = '1.3.0';
+export const DEVANVIL_VERSION = '2.0.0';
 
 export interface DevAnvilServerOptions {
   host?: string;
@@ -68,6 +72,7 @@ export interface DevAnvilServerOptions {
   denyIframe?: boolean;
   uiDir?: string;
   workspaceFile?: string;
+  pluginsDir?: string;
 }
 
 const MIME_TYPES: Record<string, string> = {
@@ -216,6 +221,7 @@ export interface DevAnvilInstance {
   mockStore: MockStore;
   webhookStore: WebhookStore;
   workspaceStore: WorkspaceStore;
+  pluginLoader: PluginLoader;
   start: () => Promise<{ host: string; port: number; url: string }>;
   stop: () => Promise<void>;
 }
@@ -236,6 +242,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     mockStore.importRoutes(savedMocks, true);
   }
   const webhookStore = new WebhookStore();
+  const pluginLoader = new PluginLoader(options.pluginsDir);
   const assetCache = new Map<string, CachedAsset>();
 
   const server = http.createServer((req, res) => {
@@ -588,6 +595,87 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
         timeoutMs: asOptionalNumber(body.timeoutMs),
       });
       sendJson(res, 200, report, denyIframe);
+      return;
+    }
+
+    // HTTP Load & Latency Benchmarker (k6/autocannon alternative, SSRF-guarded)
+    if (method === 'POST' && pathname === '/api/load-test') {
+      const body = await readJsonBody(req);
+      let reqMethod = asString(body.method, 'GET');
+      let targetUrl = asString(body.url);
+      let reqHeaders = asStringMap(body.headers) ?? {};
+      let reqBody = asString(body.body, '');
+      if (body.useEnvironment !== false) {
+        const activeEnv = workspaceStore.getActiveEnvironment();
+        if (activeEnv) {
+          const resolved = interpolateRequestWithEnv(
+            { method: reqMethod, url: targetUrl, headers: reqHeaders, body: reqBody },
+            activeEnv.variables,
+            { processEnv: process.env },
+          );
+          reqMethod = resolved.method;
+          targetUrl = resolved.url;
+          reqHeaders = resolved.headers;
+          reqBody = resolved.body;
+        }
+      }
+      const report = await executeLoadTest(
+        {
+          method: reqMethod,
+          url: targetUrl,
+          headers: reqHeaders,
+          body: reqBody,
+          totalRequests: asOptionalNumber(body.totalRequests),
+          concurrency: asOptionalNumber(body.concurrency),
+          timeoutMs: asOptionalNumber(body.timeoutMs),
+        },
+        { allowPrivate: allowPrivateProxy },
+      );
+      sendJson(res, 200, report, denyIframe);
+      return;
+    }
+
+    // SQL EXPLAIN ANALYZE Visualizer (PostgreSQL JSON + SQLite Query Plan)
+    if (method === 'POST' && pathname === '/api/sql/explain') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, analyzeSqlExplain(asString(body.input)), denyIframe);
+      return;
+    }
+
+    // Structured Log & Error Fingerprint Analyzer
+    if (method === 'POST' && pathname === '/api/logs/analyze') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, analyzeLogs(asString(body.input)), denyIframe);
+      return;
+    }
+
+    // Zero-Trust Sandboxed Local Plugins (~/.devanvil/plugins)
+    if (method === 'GET' && pathname === '/api/plugins') {
+      sendJson(
+        res,
+        200,
+        {
+          pluginsDir: pluginLoader.getPluginsDir(),
+          plugins: pluginLoader.listPlugins(),
+        },
+        denyIframe,
+      );
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/plugins/scaffold') {
+      const body = await readJsonBody(req);
+      const created = pluginLoader.scaffoldPlugin(asString(body.id));
+      sendJson(res, 201, { created, plugins: pluginLoader.listPlugins() }, denyIframe);
+      return;
+    }
+    if (method === 'POST' && pathname.startsWith('/api/plugins/') && pathname.endsWith('/run')) {
+      const pluginId = pathname.slice('/api/plugins/'.length, -'/run'.length);
+      const body = await readJsonBody(req);
+      const opts =
+        body.options && typeof body.options === 'object' && !Array.isArray(body.options)
+          ? (body.options as Record<string, unknown>)
+          : {};
+      sendJson(res, 200, pluginLoader.runPlugin(pluginId, asString(body.input), opts), denyIframe);
       return;
     }
 
@@ -1264,6 +1352,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     mockStore,
     webhookStore,
     workspaceStore,
+    pluginLoader,
     start: () =>
       new Promise((resolveStart, rejectStart) => {
         server.once('error', rejectStart);
