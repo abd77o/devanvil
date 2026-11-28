@@ -492,6 +492,21 @@ input:focus, select:focus, textarea:focus {
   transition: background 0.15s, color 0.15s;
 }
 
+/* Progress / Context Budget Meters */
+.meter-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.2s ease;
+}
+
 /* Command Palette Modal */
 .modal-backdrop {
   position: fixed;

@@ -14,62 +14,95 @@ export interface TextDiffResult {
 }
 
 /**
- * Computes an exact line-by-line LCS diff (capped gracefully for huge files).
+ * Computes an exact line-by-line LCS diff with common prefix/suffix trimming
+ * for sub-millisecond performance on large files with localized edits.
  */
 export function diffText(left: string, right: string): TextDiffResult {
-  const a = left.replace(/\r\n/g, '\n').split('\n');
-  const b = right.replace(/\r\n/g, '\n').split('\n');
+  const aAll = left.replace(/\r\n/g, '\n').split('\n');
+  const bAll = right.replace(/\r\n/g, '\n').split('\n');
+
+  // Trim identical prefix and suffix lines before running O(m*n) LCS DP
+  let prefixLen = 0;
+  const minLen = Math.min(aAll.length, bAll.length);
+  while (prefixLen < minLen && aAll[prefixLen] === bAll[prefixLen]) {
+    prefixLen++;
+  }
+
+  let suffixLen = 0;
+  while (
+    suffixLen < minLen - prefixLen &&
+    aAll[aAll.length - 1 - suffixLen] === bAll[bAll.length - 1 - suffixLen]
+  ) {
+    suffixLen++;
+  }
+
+  const a = aAll.slice(prefixLen, aAll.length - suffixLen);
+  const b = bAll.slice(prefixLen, bAll.length - suffixLen);
   const m = a.length;
   const n = b.length;
 
-  // Guard DP matrix memory for very large texts (> 2,500 lines each)
+  // Guard DP matrix memory for extreme divergent diffs
   if (m * n > 6_250_000) {
-    throw new Error('Diff input too large for exact LCS (exceeds 2,500 x 2,500 line matrix)');
-  }
-
-  const dp: Int32Array[] = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
-  for (let i = m - 1; i >= 0; i--) {
-    for (let j = n - 1; j >= 0; j--) {
-      if (a[i] === b[j]) {
-        dp[i]![j] = dp[i + 1]![j + 1]! + 1;
-      } else {
-        dp[i]![j] = Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
-      }
-    }
+    throw new Error('Diff changed-window too large for exact LCS (exceeds 2,500 x 2,500 changed lines)');
   }
 
   const lines: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
   let added = 0;
   let removed = 0;
   let unchanged = 0;
 
-  while (i < m && j < n) {
-    if (a[i] === b[j]) {
-      lines.push({ type: 'equal', leftLine: i + 1, rightLine: j + 1, text: a[i]! });
-      unchanged++;
-      i++;
-      j++;
-    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
-      lines.push({ type: 'remove', leftLine: i + 1, text: a[i]! });
+  for (let p = 0; p < prefixLen; p++) {
+    lines.push({ type: 'equal', leftLine: p + 1, rightLine: p + 1, text: aAll[p]! });
+    unchanged++;
+  }
+
+  if (m > 0 || n > 0) {
+    const dp: Int32Array[] = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (a[i] === b[j]) {
+          dp[i]![j] = dp[i + 1]![j + 1]! + 1;
+        } else {
+          dp[i]![j] = Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+        }
+      }
+    }
+
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (a[i] === b[j]) {
+        lines.push({ type: 'equal', leftLine: prefixLen + i + 1, rightLine: prefixLen + j + 1, text: a[i]! });
+        unchanged++;
+        i++;
+        j++;
+      } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
+        lines.push({ type: 'remove', leftLine: prefixLen + i + 1, text: a[i]! });
+        removed++;
+        i++;
+      } else {
+        lines.push({ type: 'add', rightLine: prefixLen + j + 1, text: b[j]! });
+        added++;
+        j++;
+      }
+    }
+    while (i < m) {
+      lines.push({ type: 'remove', leftLine: prefixLen + i + 1, text: a[i]! });
       removed++;
       i++;
-    } else {
-      lines.push({ type: 'add', rightLine: j + 1, text: b[j]! });
+    }
+    while (j < n) {
+      lines.push({ type: 'add', rightLine: prefixLen + j + 1, text: b[j]! });
       added++;
       j++;
     }
   }
-  while (i < m) {
-    lines.push({ type: 'remove', leftLine: i + 1, text: a[i]! });
-    removed++;
-    i++;
-  }
-  while (j < n) {
-    lines.push({ type: 'add', rightLine: j + 1, text: b[j]! });
-    added++;
-    j++;
+
+  for (let s = 0; s < suffixLen; s++) {
+    const li = aAll.length - suffixLen + s;
+    const ri = bAll.length - suffixLen + s;
+    lines.push({ type: 'equal', leftLine: li + 1, rightLine: ri + 1, text: aAll[li]! });
+    unchanged++;
   }
 
   const unified = lines

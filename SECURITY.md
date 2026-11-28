@@ -1,12 +1,13 @@
 # Security Policy
 
-DevAnvil is designed from day one for developers handling sensitive payloads (JWTs, API keys, webhooks, encrypted configs) locally.
+DevAnvil is designed from day one for developers handling sensitive payloads (JWTs, API keys, `.env` files, OpenAPI specs, webhooks, encrypted configs) locally.
 
 ## Supported Versions
 
 | Version | Supported |
 | ------- | --------- |
-| 1.x     | Yes       |
+| 1.1.x   | Yes       |
+| 1.0.x   | Security fixes only |
 
 ## Threat Model & Built-in Defenses
 
@@ -19,20 +20,24 @@ DevAnvil is designed from day one for developers handling sensitive payloads (JW
    - DNS lookups occur prior to socket connection and the validated IP is pinned into the request `lookup` callback to eliminate DNS rebinding (TOCTOU).
    - Redirect hops (max 5) re-run full SSRF validation and strip `Authorization`, `Cookie`, and `Proxy-Authorization` headers across origin changes.
    - Request bodies (2 MB), response bodies (5 MB), and timeouts (15s default, 30s max) are strictly bounded.
-4. **XSS & CSP Hardening**:
+4. **Slowloris & Malformed Input Protection**:
+   - `http.Server` enforces `headersTimeout: 10s`, `requestTimeout: 30s`, `keepAliveTimeout: 5s`, and `maxHeadersCount: 64`.
+   - All `/api/*` routes apply runtime type guards so malformed JSON field types return clean `400 Bad Request` responses.
+5. **XSS & CSP Hardening**:
    - Strict `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'`.
    - Zero `innerHTML`, `eval`, or external CDN resources across the entire UI.
    - Optional `--deny-iframe` flag emits `X-Frame-Options: DENY` and `frame-ancestors 'none'`.
-5. **Cross-Origin Mutation Guard**: All mutating `/api/*` endpoints reject requests carrying mismatched browser `Origin` headers.
-6. **Path Traversal & Symlink Containment**: Static UI serving rejects raw `..` / `%2e%2e` / `%5c` / null bytes and verifies `realpathSync` containment within the UI directory.
-7. **Prototype Pollution Protection**: JSON, YAML, TOML, CSV, QueryString, and JSONPath parsers use null-prototype objects and reject `__proto__`, `constructor`, and `prototype`.
-8. **ReDoS & Zip-Bomb Guards**:
-   - Regex testing includes a static catastrophic-backtracking analyzer and executes inside an isolated `node:vm` context with a 250ms timeout.
+6. **Cross-Origin Mutation Guard**: All mutating `/api/*` endpoints reject requests carrying mismatched browser `Origin` headers.
+7. **Path Traversal & Symlink Containment**: Static UI serving rejects raw `..` / `%2e%2e` / `%5c` / null bytes and verifies `realpathSync` containment within the UI directory.
+8. **Prototype Pollution & Circular `$ref` Protection**: JSON, YAML, TOML, CSV, QueryString, JSONPath, `.env`, and OpenAPI parsers use null-prototype objects, reject `__proto__`/`constructor`/`prototype`, and guard recursive OpenAPI `$ref` resolution against cycles.
+9. **ReDoS & Zip-Bomb Guards**:
+   - Every built-in secret scanner regex is automatically verified ReDoS-safe in `tests/security.test.ts`.
+   - User regex execution runs inside a pre-compiled isolated `node:vm` sandbox with a hard 250ms timeout.
    - Gzip/deflate decoding enforces `maxOutputLength` (10 MB) to neutralize decompression bombs.
-9. **Cryptographic Safety**:
-   - JWT verification explicitly blocks `alg: "none"`, enforces algorithm allowlists, prevents RSA/EC PEM-key-as-HMAC algorithm confusion, and uses constant-time comparison (`crypto.timingSafeEqual`).
-   - AES-256-GCM uses scrypt KDF (`N=16384, r=8, p=1`), fresh 128-bit CSPRNG salt, fresh 96-bit IV, and 128-bit GCM authentication tag.
-10. **Bounded In-Memory Stores**: Mock routes (max 100), webhook channels (max 50), webhook events per channel (max 100), and concurrent SSE listeners (max 50) are strictly capped to prevent memory exhaustion.
+10. **Cryptographic Safety**:
+    - JWT verification explicitly blocks `alg: "none"`, enforces algorithm allowlists, prevents RSA/EC PEM-key-as-HMAC algorithm confusion, and uses constant-time comparison (`crypto.timingSafeEqual`).
+    - AES-256-GCM uses scrypt KDF (`N=16384, r=8, p=1`), fresh 128-bit CSPRNG salt, fresh 96-bit IV, and 128-bit GCM authentication tag.
+11. **Bounded In-Memory Stores**: Mock routes (max 100), webhook channels (max 50), webhook events per channel (max 100), and concurrent SSE listeners (max 50) are strictly capped to prevent memory exhaustion.
 
 ## Reporting a Vulnerability
 

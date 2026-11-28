@@ -1,36 +1,18 @@
 # DevAnvil Architecture
 
-DevAnvil is structured into four cleanly separated layers so every capability can be used via the **Web Studio**, **Terminal CLI**, or **Programmatic TypeScript SDK** without duplicating business logic.
+<div align="center">
+  <img src="architecture.svg" alt="DevAnvil 4-Layer Architecture" width="100%" />
+</div>
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                          User Interfaces                                │
-│   ┌───────────────────────────────┐   ┌─────────────────────────────┐   │
-│   │  Local Web Studio (src/ui/)   │   │  Pipeable CLI (src/cli.ts)  │   │
-│   │  Zero-CDN · Strict CSP · ⌘K   │   │  stdin/stdout · JSON/ANSI   │   │
-│   └───────────────┬───────────────┘   └──────────────┬──────────────┘   │
-└───────────────────┼──────────────────────────────────┼──────────────────┘
-                    │ HTTP / SSE (relative URLs)       │ Direct calls
-                    ▼                                  │
-┌─────────────────────────────────────────┐            │
-│    HTTP / Mock / SSE Server             │            │
-│    src/server/                          │            │
-│    ├─ app.ts (Router, CSP, OriginGuard) │            │
-│    ├─ http-proxy.ts (SSRF + DNS pin)    │            │
-│    ├─ mock-store.ts (/mock/* engine)    │            │
-│    └─ webhook-store.ts (/hook/* + SSE)  │            │
-└───────────────────┬─────────────────────┘            │
-                    │                                  │
-                    ▼                                  ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│               Pure Zero-Dependency Core Engines (src/core/)             │
-│  security · jwt · crypto · encoding · converters · diff · regex · cron  │
-│                    network · curl · pipeline                            │
-└─────────────────────────────────────────────────────────────────────────┘
-```
+DevAnvil is structured into four strictly separated layers so every engine powers the **Web Studio**, **Pipeable CLI**, and **TypeScript ESM SDK** from one single source of truth.
 
-## Key Engineering Decisions
+## Layer Breakdown
 
-- **Zero Runtime Dependencies**: All cryptography (`node:crypto`), networking (`node:http`, `node:https`, `node:dns/promises`), compression (`node:zlib`), regex timeout isolation (`node:vm`), and tests (`node:test`) rely exclusively on Node.js 20+ built-ins.
-- **Relative UI Requests**: The Web Studio exclusively calls relative paths (`/api/*`, `/mock/*`, `/hook/*`), allowing seamless deployment on `127.0.0.1`, Docker containers, SSH port forwards, or reverse proxies without CORS or hardcoded host issues.
-- **Bounded Memory**: Dynamic runtime stores (mocks, webhook ring buffers, SSE connections) enforce strict upper bounds to prevent unbounded memory growth during long-running local sessions.
+1. **Core Engines (`src/core/`)** — Pure, deterministic, zero-dependency TypeScript modules (`security`, `openapi`, `secrets`, `jwt`, `crypto`, `encoding`, `converters`, `diff`, `regex`, `cron`, `network`, `curl`, `pipeline`, `llm-tokens`).
+2. **Local Server Runtime (`src/server/`)** — Built purely on `node:http` & `node:https`:
+   - `app.ts`: API router with runtime type validation, Origin Guard, Slowloris timeouts, and in-memory ETag + Gzip static asset cache.
+   - `http-proxy.ts`: CORS-free request studio with SSRF IP/DNS validation, IP socket pinning, redirect re-validation, and cross-origin credential stripping.
+   - `mock-store.ts`: Dynamic `/mock/*` route store supporting Express-style `:param` matching, template interpolation, latency simulation, and OpenAPI bulk mounting.
+   - `webhook-store.ts`: Bounded ring-buffer event store with real-time Server-Sent Events (`/api/webhooks/:channel/stream`).
+3. **Web Studio (`src/ui/`)** — Vanilla zero-CDN SPA using strict DOM helpers (`DevAnvil.h`) and `textContent` exclusively, ensuring 100% compliance with `Content-Security-Policy: script-src 'self'`.
+4. **CLI (`src/cli.ts`)** — Zero-dependency argument parser with `stdin` piping and CI exit codes (`scan`, `env`, `jwt verify`, `openapi --serve`).

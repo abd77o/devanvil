@@ -162,6 +162,13 @@ export interface CronScheduleResult {
   nextRuns: string[];
 }
 
+function nextAllowed(sortedValues: number[], current: number): number | null {
+  for (let i = 0; i < sortedValues.length; i++) {
+    if (sortedValues[i]! >= current) return sortedValues[i]!;
+  }
+  return null;
+}
+
 export function getNextCronRuns(
   expression: string,
   count = 10,
@@ -170,6 +177,10 @@ export function getNextCronRuns(
   const parsed = parseCron(expression);
   const maxCount = Math.min(Math.max(Math.floor(count), 1), 50);
   const runs: string[] = [];
+
+  const sortedHours = Array.from(parsed.hours).sort((a, b) => a - b);
+  const sortedMinutes = Array.from(parsed.minutes).sort((a, b) => a - b);
+  const sortedSeconds = Array.from(parsed.seconds).sort((a, b) => a - b);
 
   // Work strictly in UTC to remain deterministic across server timezones
   const cursor = new Date(fromDate.getTime());
@@ -181,10 +192,10 @@ export function getNextCronRuns(
     cursor.setUTCMinutes(cursor.getUTCMinutes() + 1);
   }
 
-  const maxYear = cursor.getUTCFullYear() + 5;
+  const maxYear = cursor.getUTCFullYear() + 8;
   let guard = 0;
 
-  while (runs.length < maxCount && cursor.getUTCFullYear() <= maxYear && guard < 250_000) {
+  while (runs.length < maxCount && cursor.getUTCFullYear() <= maxYear && guard < 100_000) {
     guard++;
     const month = cursor.getUTCMonth() + 1;
     if (!parsed.months.has(month)) {
@@ -211,20 +222,36 @@ export function getNextCronRuns(
     }
 
     const hour = cursor.getUTCHours();
-    if (!parsed.hours.has(hour)) {
-      cursor.setUTCHours(hour + 1, 0, 0, 0);
+    const nextHr = nextAllowed(sortedHours, hour);
+    if (nextHr === null) {
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+      cursor.setUTCHours(0, 0, 0, 0);
+      continue;
+    }
+    if (nextHr !== hour) {
+      cursor.setUTCHours(nextHr, sortedMinutes[0] ?? 0, sortedSeconds[0] ?? 0, 0);
       continue;
     }
 
     const minute = cursor.getUTCMinutes();
-    if (!parsed.minutes.has(minute)) {
-      cursor.setUTCMinutes(minute + 1, 0, 0);
+    const nextMin = nextAllowed(sortedMinutes, minute);
+    if (nextMin === null) {
+      cursor.setUTCHours(hour + 1, 0, 0, 0);
+      continue;
+    }
+    if (nextMin !== minute) {
+      cursor.setUTCMinutes(nextMin, sortedSeconds[0] ?? 0, 0);
       continue;
     }
 
     const second = cursor.getUTCSeconds();
-    if (!parsed.seconds.has(second)) {
-      cursor.setUTCSeconds(second + 1, 0);
+    const nextSec = nextAllowed(sortedSeconds, second);
+    if (nextSec === null) {
+      cursor.setUTCMinutes(minute + 1, 0, 0);
+      continue;
+    }
+    if (nextSec !== second) {
+      cursor.setUTCSeconds(nextSec, 0);
       continue;
     }
 

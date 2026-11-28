@@ -549,13 +549,57 @@
         void executePipeline();
       }
 
+      const starterRecipes = [
+        {
+          label: 'Base64 -> Sort JSON -> YAML',
+          input: btoa('{"z_mode":"offline","a_tool":"DevAnvil","deps":0,"studios":13}'),
+          steps: [{ op: 'base64_decode', enabled: true }, { op: 'json_sort', enabled: true }, { op: 'json_to_yaml', enabled: true }],
+        },
+        {
+          label: 'Redact Secrets -> Pretty JSON',
+          input: '{"service":"billing","aws":"AKIAIOSFODNN7EXAMPLE","db":"postgres://admin:SecretPass99@db:5432/app"}',
+          steps: [{ op: 'redact_secrets', enabled: true }, { op: 'json_pretty', enabled: true }],
+        },
+        {
+          label: 'URL Decode -> JSON -> TS Types',
+          input: encodeURIComponent('{"user":{"id":42,"email":"ada@devanvil.local","active":true}}'),
+          steps: [{ op: 'url_decode', enabled: true }, { op: 'json_to_ts', enabled: true }],
+        },
+        {
+          label: 'Deduplicate & Sort Lines',
+          input: 'zebra\nalpha\nbeta\nalpha\ndelta\nzeta\nbeta',
+          steps: [{ op: 'unique_lines', enabled: true }, { op: 'sort_lines', enabled: true }],
+        },
+      ];
+
+      const recipeBar = h(
+        'div',
+        { class: 'row' },
+        starterRecipes.map((rec) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-ghost btn-xs',
+              onClick: () => {
+                inputArea.value = rec.input;
+                steps = rec.steps.map((s) => ({ ...s }));
+                renderSteps();
+                void executePipeline();
+              },
+            },
+            rec.label,
+          ),
+        ),
+      );
+
       const layout = h(
         'div',
         { class: 'grid-2' },
         h(
           'div',
           { class: 'stack' },
-          h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Pipeline Input'), inputArea),
+          h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Pipeline Input & Starter Recipes'), recipeBar, inputArea),
           h(
             'div',
             { class: 'card' },

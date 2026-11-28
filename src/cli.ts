@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { convertData, formatSql, type DataFormat } from './core/converters.js';
 import { describeCron, getNextCronRuns, parseTimestamp } from './core/cron.js';
 import {
@@ -19,13 +19,16 @@ import { generateCodeSnippets, parseCurlCommand } from './core/curl.js';
 import { diffJsonSemantic, diffText } from './core/diff.js';
 import { decodeText, encodeText, type EncodingCodec } from './core/encoding.js';
 import { decodeJwt, signJwt, verifyJwt, type JwtAlgorithm } from './core/jwt.js';
+import { analyzeLlmText, compactContextText } from './core/llm-tokens.js';
 import { calculateCidr, checkColorContrast, parseChmod } from './core/network.js';
+import { openApiToMockRoutes, parseOpenApiSpec } from './core/openapi.js';
 import { runPipeline, type PipelineOpId, type PipelineStep } from './core/pipeline.js';
 import { testRegex } from './core/regex.js';
+import { analyzeEnvFile, scanSecrets } from './core/secrets.js';
 import { safeJsonParse } from './core/security.js';
-import { createDevAnvilServer } from './server/app.js';
+import { createDevAnvilServer, DEVANVIL_VERSION } from './server/app.js';
 
-const VERSION = '1.0.0';
+const VERSION = DEVANVIL_VERSION;
 const USE_COLOR = !process.env.NO_COLOR && process.stdout.isTTY;
 const c = {
   bold: (s: string) => (USE_COLOR ? `\x1b[1m${s}\x1b[0m` : s),
@@ -89,6 +92,12 @@ async function readStdinIfPiped(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+async function readTextOrFile(arg: string | undefined): Promise<string> {
+  if (!arg || arg === '-') return readStdinIfPiped();
+  if (existsSync(arg)) return readFileSync(arg, 'utf8');
+  return arg;
+}
+
 function printHelp(): void {
   console.log(`
 ${c.bold(c.amber('DevAnvil'))} ${c.dim(`v${VERSION}`)} — Local-first, zero-dependency developer workbench & CLI
@@ -103,6 +112,10 @@ ${c.bold('COMMANDS')}
     --allow-private-proxy       Allow API Studio proxy to target localhost/private IPs
     --deny-iframe               Send X-Frame-Options: DENY & frame-ancestors 'none'
 
+  ${c.cyan('openapi')} <specFile> [--serve]  Parse OpenAPI 3.x/Swagger & optionally boot live Mock Server!
+  ${c.cyan('scan')} [file|text] [--redact]   Scan for leaked secrets/keys (exits 1 if leaks found for CI)
+  ${c.cyan('env')} <file> [--example f]      Validate .env file syntax, duplicates & .env.example drift
+  ${c.cyan('tokens')} [file|text] [--compact] Estimate LLM tokens & cost across Claude/GPT/Gemini/Llama
   ${c.cyan('jwt')} <decode|sign|verify>      Inspect, audit, sign, or verify JWT tokens
   ${c.cyan('convert')} --from <f> --to <t>   Convert JSON/YAML/TOML/CSV/Query -> JSON/YAML/TOML/CSV/TS/Schema
   ${c.cyan('hash')} <algo> [text]            Compute SHA-256/512/BLAKE2b/HMAC (--secret <key>)
@@ -124,10 +137,10 @@ ${c.bold('COMMANDS')}
 
 ${c.bold('EXAMPLES')}
   devanvil serve --port 4321
-  devanvil id uuidv7 --count 3
-  echo '{"name":"anvil","stars":70000}' | devanvil convert --from json --to yaml
-  devanvil cron "*/15 9-17 * * 1-5" --next 5
-  devanvil cidr 10.24.0.0/20
+  devanvil openapi petstore.yaml --serve --port 4321
+  cat .env | devanvil scan --redact
+  devanvil tokens README.md
+  devanvil id uuidv7 --count 5
 `);
 }
 
@@ -145,7 +158,6 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Default command when run with no subcommand: launch the Local Dev Studio
   if (!cmd || cmd === 'serve') {
     const port = Number(flags.port ?? flags.p ?? process.env.PORT ?? 4321);
     const host = String(flags.host ?? flags.H ?? process.env.HOST ?? '127.0.0.1');
@@ -168,7 +180,7 @@ async function main(): Promise<void> {
     console.log(
       `  ${c.bold('SSRF Guard:')}    ${allowPrivateProxy ? c.amber('PERMISSIVE (--allow-private-proxy)') : c.green('STRICT (private IPs blocked)')}`,
     );
-    console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies')}`);
+    console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies · 13 studios')}`);
     console.log('');
 
     const shutdown = () => {
@@ -176,6 +188,69 @@ async function main(): Promise<void> {
     };
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
+    return;
+  }
+
+  if (cmd === 'openapi') {
+    const raw = await readTextOrFile(positionals[1]);
+    const parsed = parseOpenApiSpec(raw);
+    if (flags.serve) {
+      const port = Number(flags.port ?? flags.p ?? 4321);
+      const host = String(flags.host ?? flags.H ?? '127.0.0.1');
+      const app = createDevAnvilServer({ host, port });
+      const routes = openApiToMockRoutes(parsed);
+      app.mockStore.importRoutes(routes, true);
+      const info = await app.start();
+      console.log(`${c.bold(c.amber('DevAnvil OpenAPI Mock Server'))} — ${parsed.title} v${parsed.version}`);
+      console.log(`Mounted ${c.green(String(routes.length))} live endpoint(s) at ${c.cyan(`${info.url}/mock`)}:`);
+      for (const ep of parsed.endpoints) {
+        console.log(`  ${c.cyan(ep.method.padEnd(7))} ${info.url}/mock${ep.mockPath}  (${ep.responseStatus})`);
+      }
+      const shutdown = () => {
+        void app.stop().then(() => process.exit(0));
+      };
+      process.on('SIGINT', shutdown);
+      process.on('SIGTERM', shutdown);
+      return;
+    }
+    console.log(JSON.stringify(parsed, null, 2));
+    return;
+  }
+
+  if (cmd === 'scan') {
+    const input = await readTextOrFile(positionals[1]);
+    const res = scanSecrets(input, { checkHighEntropy: !flags['no-entropy'] });
+    if (flags.redact) {
+      console.log(res.redactedText);
+      return;
+    }
+    console.log(JSON.stringify({ clean: res.clean, totalFindings: res.totalFindings, summary: res.summary, findings: res.findings }, null, 2));
+    if (!res.clean && !flags['no-fail']) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === 'env') {
+    const envRaw = await readTextOrFile(positionals[1]);
+    const exampleRaw = flags.example ? readFileSync(String(flags.example), 'utf8') : undefined;
+    const res = analyzeEnvFile(envRaw, exampleRaw);
+    console.log(JSON.stringify(res, null, 2));
+    if (res.issues.some((i) => i.severity === 'error')) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'tokens') {
+    const input = await readTextOrFile(positionals[1]);
+    if (flags.compact) {
+      const compacted = compactContextText(input, {
+        stripLineComments: Boolean(flags['strip-comments']),
+        minifyJson: Boolean(flags['minify-json']),
+      });
+      console.log(flags.json ? JSON.stringify(compacted, null, 2) : compacted.compacted);
+      return;
+    }
+    console.log(JSON.stringify(analyzeLlmText(input), null, 2));
     return;
   }
 
@@ -322,8 +397,7 @@ async function main(): Promise<void> {
     if (flags.json) {
       console.log(JSON.stringify(diffJsonSemantic(left, right), null, 2));
     } else {
-      const res = diffText(left, right);
-      console.log(res.unified);
+      console.log(diffText(left, right).unified);
     }
     return;
   }

@@ -1,8 +1,11 @@
 import * as assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  analyzeEnvFile,
+  analyzeLlmText,
   calculateCidr,
   checkColorContrast,
+  compactContextText,
   convertData,
   decryptAesGcm,
   decodeJwt,
@@ -24,11 +27,14 @@ import {
   getNextCronRuns,
   hashText,
   hmacText,
+  openApiToMockRoutes,
   parseChmod,
   parseCurlCommand,
+  parseOpenApiSpec,
   parseTimestamp,
   queryJsonPath,
   runPipeline,
+  scanSecrets,
   signJwt,
   testRegex,
   verifyJwt,
@@ -264,5 +270,71 @@ describe('Regex, Cron, Timestamp, CIDR, Chmod, Color, cURL & Pipelines', () => {
     ]);
     assert.equal(pipe.succeeded, true);
     assert.equal(pipe.output, '{"a":1,"b":2}');
+  });
+
+  it('detects & redacts leaked secrets and validates .env drift against .env.example', () => {
+    const sample = [
+      'AWS_KEY=AKIAIOSFODNN7EXAMPLE',
+      'DB=postgres://admin:SuperSecret99@db.local:5432/prod',
+      'SAFE=hello',
+    ].join('\n');
+    const scan = scanSecrets(sample);
+    assert.equal(scan.clean, false);
+    assert.ok(scan.totalFindings >= 2);
+    assert.ok(scan.redactedText.includes('[REDACTED:AWS_ACCESS_KEY]'));
+    assert.ok(scan.redactedText.includes('[REDACTED:DB_URI_CREDS]'));
+    assert.ok(!scan.redactedText.includes('SuperSecret99'));
+
+    const envRes = analyzeEnvFile('PORT=4321\nPORT=8080\nNAME=unquoted value', 'PORT=4321\nDATABASE_URL=postgres://x');
+    assert.deepEqual(envRes.missingFromTarget, ['DATABASE_URL']);
+    assert.ok(envRes.issues.some((i) => i.message.includes('Duplicate key')));
+    assert.ok(envRes.issues.some((i) => i.message.includes('Unquoted whitespace')));
+  });
+
+  it('parses OpenAPI 3.0 YAML with $ref schemas and synthesizes live Mock routes', () => {
+    const spec = `openapi: 3.0.3
+info:
+  title: Demo Store
+  version: 1.2.0
+paths:
+  /pets/{petId}:
+    get:
+      summary: Find pet
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pet"
+components:
+  schemas:
+    Pet:
+      type: object
+      properties:
+        petId:
+          type: string
+        email:
+          type: string
+          format: email
+`;
+    const parsed = parseOpenApiSpec(spec);
+    assert.equal(parsed.title, 'Demo Store');
+    assert.equal(parsed.endpointCount, 1);
+    assert.equal(parsed.endpoints[0]?.mockPath, '/pets/:petId');
+    const routes = openApiToMockRoutes(parsed);
+    assert.equal(routes.length, 1);
+    assert.ok(routes[0]!.body!.includes('{{param.petId}}'));
+    assert.ok(routes[0]!.body!.includes('ada@devanvil.local'));
+  });
+
+  it('estimates BPE LLM tokens across scripts and compacts redundant context cleanly', () => {
+    const analysis = analyzeLlmText('Hello DevAnvil مرحبا بالعالم const x = { a: 1 };');
+    assert.ok(analysis.estimatedBaseTokens > 5);
+    assert.ok(analysis.models.length >= 6);
+
+    const compact = compactContextText('// comment line\nconst a = 1;   \n\n\nconst b = 2;', { stripLineComments: true });
+    assert.ok(compact.tokensSaved > 0);
+    assert.ok(!compact.compacted.includes('// comment line'));
   });
 });

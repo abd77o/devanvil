@@ -1,0 +1,296 @@
+import { isDangerousKey } from './security.js';
+
+export interface SecretRule {
+  id: string;
+  name: string;
+  severity: 'critical' | 'high' | 'medium';
+  pattern: string;
+  flags?: string;
+}
+
+export interface SecretFinding {
+  ruleId: string;
+  name: string;
+  severity: 'critical' | 'high' | 'medium';
+  line: number;
+  column: number;
+  start: number;
+  end: number;
+  masked: string;
+  entropy: number;
+}
+
+export interface SecretScanResult {
+  clean: boolean;
+  totalFindings: number;
+  summary: { critical: number; high: number; medium: number };
+  findings: SecretFinding[];
+  redactedText: string;
+}
+
+// All rules are strictly linear-time (zero nested quantifiers / ReDoS-safe)
+export const SECRET_RULES: SecretRule[] = [
+  { id: 'GITHUB_PAT', name: 'GitHub Personal Access Token', severity: 'critical', pattern: '\\bghp_[A-Za-z0-9]{30,64}\\b' },
+  { id: 'GITHUB_FINE_GRAINED', name: 'GitHub Fine-Grained PAT', severity: 'critical', pattern: '\\bgithub_pat_[A-Za-z0-9_]{30,120}\\b' },
+  { id: 'GITHUB_OAUTH', name: 'GitHub OAuth / App Token', severity: 'critical', pattern: '\\bgh[ousr]_[A-Za-z0-9]{30,64}\\b' },
+  { id: 'AWS_ACCESS_KEY', name: 'AWS Access Key ID', severity: 'critical', pattern: '\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b' },
+  { id: 'OPENAI_KEY', name: 'OpenAI API Key', severity: 'critical', pattern: '\\bsk-(?:proj-|live-|svcacct-)?[A-Za-z0-9_-]{24,120}\\b' },
+  { id: 'ANTHROPIC_KEY', name: 'Anthropic API Key', severity: 'critical', pattern: '\\bsk-ant-[A-Za-z0-9_-]{24,140}\\b' },
+  { id: 'GOOGLE_API_KEY', name: 'Google Cloud / Gemini API Key', severity: 'high', pattern: '\\bAIza[0-9A-Za-z_-]{35}\\b' },
+  { id: 'STRIPE_SECRET', name: 'Stripe Secret / Restricted Key', severity: 'critical', pattern: '\\b[sr]k_(?:live|test)_[0-9A-Za-z]{20,99}\\b' },
+  { id: 'SLACK_TOKEN', name: 'Slack API Token', severity: 'critical', pattern: '\\bxox[baprs]-[0-9A-Za-z-]{16,80}\\b' },
+  { id: 'SLACK_WEBHOOK', name: 'Slack Incoming Webhook URL', severity: 'high', pattern: 'https://hooks\\.slack\\.com/services/T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/[A-Za-z0-9]{16,}' },
+  { id: 'DISCORD_WEBHOOK', name: 'Discord Webhook URL', severity: 'high', pattern: 'https://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api/webhooks/\\d{15,22}/[A-Za-z0-9_-]{30,90}' },
+  { id: 'SENDGRID_KEY', name: 'SendGrid API Key', severity: 'critical', pattern: '\\bSG\\.[A-Za-z0-9_-]{16,32}\\.[A-Za-z0-9_-]{32,64}\\b' },
+  { id: 'NPM_TOKEN', name: 'npm Access Token', severity: 'critical', pattern: '\\bnpm_[A-Za-z0-9]{30,64}\\b' },
+  { id: 'PYPI_TOKEN', name: 'PyPI API Token', severity: 'critical', pattern: '\\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{30,180}\\b' },
+  { id: 'PRIVATE_KEY_PEM', name: 'Private Cryptographic Key (PEM)', severity: 'critical', pattern: '-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----' },
+  { id: 'DB_URI_CREDS', name: 'Database Connection String with Password', severity: 'critical', pattern: '\\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?)://[^\\s:/@]{1,64}:[^\\s/@]{4,128}@[^\\s/]+' },
+  { id: 'JWT_TOKEN', name: 'JSON Web Token (JWT)', severity: 'medium', pattern: '\\beyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{10,}\\b' },
+  { id: 'GENERIC_SECRET_ASSIGN', name: 'Hardcoded Secret / Password Assignment', severity: 'high', pattern: '\\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|db[_-]?password|password)\\s*[:=]\\s*["\']?([A-Za-z0-9_/+=-]{14,128})["\']?', flags: 'gi' },
+];
+
+export function calculateShannonEntropy(value: string): number {
+  if (!value.length) return 0;
+  const counts = new Map<string, number>();
+  for (const ch of value) {
+    counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  }
+  let entropy = 0;
+  const len = value.length;
+  for (const c of counts.values()) {
+    const p = c / len;
+    entropy -= p * Math.log2(p);
+  }
+  return Math.round(entropy * 100) / 100;
+}
+
+function maskSecret(raw: string): string {
+  if (raw.length <= 8) return '****';
+  return `${raw.slice(0, 4)}…${raw.slice(-4)}`;
+}
+
+function buildLineOffsets(text: string): number[] {
+  const offsets = [0];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\n') offsets.push(i + 1);
+  }
+  return offsets;
+}
+
+function indexToLineCol(offsets: number[], index: number): { line: number; column: number } {
+  let lo = 0;
+  let hi = offsets.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid]! <= index) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  const lineIdx = Math.max(0, hi);
+  return { line: lineIdx + 1, column: index - offsets[lineIdx]! + 1 };
+}
+
+export function scanSecrets(
+  input: string,
+  options: { checkHighEntropy?: boolean; entropyThreshold?: number } = {},
+): SecretScanResult {
+  if (input.length > 500_000) {
+    throw new Error('Secret scanner input exceeds 500,000 character safety limit');
+  }
+
+  const checkEntropy = options.checkHighEntropy !== false;
+  const entropyThreshold = options.entropyThreshold ?? 4.3;
+  const lineOffsets = buildLineOffsets(input);
+  const rawFindings: SecretFinding[] = [];
+
+  for (const rule of SECRET_RULES) {
+    const flags = rule.flags ?? 'g';
+    const re = new RegExp(rule.pattern, flags.includes('g') ? flags : `${flags}g`);
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(input)) !== null) {
+      const matched = m[1] ?? m[0];
+      const matchStart = m[1] ? m.index + m[0].indexOf(m[1]) : m.index;
+      const matchEnd = matchStart + matched.length;
+
+      // Skip obvious placeholders in generic rule
+      if (
+        rule.id === 'GENERIC_SECRET_ASSIGN' &&
+        /^(?:your[_-]|changeme|example|placeholder|redacted|xxxxxxxx|00000000|\$\{|process\.env)/i.test(matched)
+      ) {
+        if (m[0].length === 0) re.lastIndex++;
+        continue;
+      }
+
+      const loc = indexToLineCol(lineOffsets, matchStart);
+      rawFindings.push({
+        ruleId: rule.id,
+        name: rule.name,
+        severity: rule.severity,
+        line: loc.line,
+        column: loc.column,
+        start: matchStart,
+        end: matchEnd,
+        masked: maskSecret(matched),
+        entropy: calculateShannonEntropy(matched),
+      });
+      if (m[0].length === 0) re.lastIndex++;
+    }
+  }
+
+  // Optional high-entropy quoted/assigned token scan
+  if (checkEntropy) {
+    const entropyRe = /["'=\s]([A-Za-z0-9_/+=-]{24,96})["'\s,;]?/g;
+    let m: RegExpExecArray | null;
+    while ((m = entropyRe.exec(input)) !== null) {
+      const candidate = m[1]!;
+      const start = m.index + m[0].indexOf(candidate);
+      const end = start + candidate.length;
+      // Ignore file paths, pure hex hashes, URLs, or already-covered spans
+      if (candidate.includes('/') && candidate.split('/').length > 3) continue;
+      if (/^[0-9a-f]{32,64}$/i.test(candidate)) continue;
+      if (rawFindings.some((f) => start < f.end && end > f.start)) continue;
+
+      const hasMixedClasses = /[a-z]/.test(candidate) && /[A-Z]/.test(candidate) && /\d/.test(candidate);
+      const ent = calculateShannonEntropy(candidate);
+      if (hasMixedClasses && ent >= entropyThreshold) {
+        const loc = indexToLineCol(lineOffsets, start);
+        rawFindings.push({
+          ruleId: 'HIGH_ENTROPY_TOKEN',
+          name: 'High-Entropy Secret Candidate',
+          severity: 'medium',
+          line: loc.line,
+          column: loc.column,
+          start,
+          end,
+          masked: maskSecret(candidate),
+          entropy: ent,
+        });
+      }
+    }
+  }
+
+  // Sort by position and remove overlapping lower-priority duplicates
+  const sevRank: Record<SecretFinding['severity'], number> = { critical: 3, high: 2, medium: 1 };
+  rawFindings.sort((a, b) => a.start - b.start || sevRank[b.severity] - sevRank[a.severity]);
+
+  const findings: SecretFinding[] = [];
+  for (const f of rawFindings) {
+    const prev = findings[findings.length - 1];
+    if (prev && f.start < prev.end) {
+      if (sevRank[f.severity] > sevRank[prev.severity]) {
+        findings[findings.length - 1] = f;
+      }
+      continue;
+    }
+    findings.push(f);
+  }
+
+  // Build redacted output cleanly from right to left
+  let redacted = input;
+  for (let i = findings.length - 1; i >= 0; i--) {
+    const f = findings[i]!;
+    redacted = `${redacted.slice(0, f.start)}[REDACTED:${f.ruleId}]${redacted.slice(f.end)}`;
+  }
+
+  const summary = {
+    critical: findings.filter((f) => f.severity === 'critical').length,
+    high: findings.filter((f) => f.severity === 'high').length,
+    medium: findings.filter((f) => f.severity === 'medium').length,
+  };
+
+  return {
+    clean: findings.length === 0,
+    totalFindings: findings.length,
+    summary,
+    findings,
+    redactedText: redacted,
+  };
+}
+
+export interface EnvValidationIssue {
+  line: number;
+  key?: string;
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+}
+
+export interface EnvAnalysisResult {
+  keys: string[];
+  valuesCount: number;
+  issues: EnvValidationIssue[];
+  missingFromTarget: string[];
+  extraInTarget: string[];
+  secretFindingsCount: number;
+}
+
+function parseEnvEntries(content: string): { map: Map<string, { value: string; line: number }>; issues: EnvValidationIssue[] } {
+  const map = new Map<string, { value: string; line: number }>();
+  const issues: EnvValidationIssue[] = [];
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+
+  lines.forEach((rawLine, i) => {
+    const lineNum = i + 1;
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) return;
+    const cleanLine = trimmed.startsWith('export ') ? trimmed.slice(7).trim() : trimmed;
+    const eq = cleanLine.indexOf('=');
+    if (eq <= 0) {
+      issues.push({ line: lineNum, severity: 'error', message: `Malformed .env line (missing "="): "${trimmed.slice(0, 40)}"` });
+      return;
+    }
+    const key = cleanLine.slice(0, eq).trim();
+    const rawVal = cleanLine.slice(eq + 1).trim();
+    if (isDangerousKey(key)) {
+      issues.push({ line: lineNum, key, severity: 'error', message: `Forbidden prototype key "${key}"` });
+      return;
+    }
+    if (!/^[A-Z_][A-Z0-9_]*$/i.test(key)) {
+      issues.push({ line: lineNum, key, severity: 'warning', message: `Non-standard env key name "${key}"` });
+    }
+    if (map.has(key)) {
+      issues.push({ line: lineNum, key, severity: 'warning', message: `Duplicate key "${key}" (overrides line ${map.get(key)!.line})` });
+    }
+    if (rawVal === '') {
+      issues.push({ line: lineNum, key, severity: 'info', message: `Empty value for "${key}"` });
+    } else if (!rawVal.startsWith('"') && !rawVal.startsWith("'") && /\s/.test(rawVal) && !rawVal.includes('#')) {
+      issues.push({ line: lineNum, key, severity: 'warning', message: `Unquoted whitespace in value for "${key}" — wrap in quotes` });
+    }
+    map.set(key, { value: rawVal, line: lineNum });
+  });
+
+  return { map, issues };
+}
+
+export function analyzeEnvFile(envContent: string, exampleContent?: string): EnvAnalysisResult {
+  const target = parseEnvEntries(envContent);
+  const issues = [...target.issues];
+  const missingFromTarget: string[] = [];
+  const extraInTarget: string[] = [];
+
+  if (exampleContent && exampleContent.trim().length > 0) {
+    const example = parseEnvEntries(exampleContent);
+    for (const k of example.map.keys()) {
+      if (!target.map.has(k)) missingFromTarget.push(k);
+    }
+    for (const k of target.map.keys()) {
+      if (!example.map.has(k)) extraInTarget.push(k);
+    }
+    if (missingFromTarget.length > 0) {
+      issues.push({
+        line: 0,
+        severity: 'error',
+        message: `Missing ${missingFromTarget.length} key(s) defined in .env.example: ${missingFromTarget.join(', ')}`,
+      });
+    }
+  }
+
+  const secretScan = scanSecrets(envContent, { checkHighEntropy: false });
+  return {
+    keys: Array.from(target.map.keys()),
+    valuesCount: target.map.size,
+    issues,
+    missingFromTarget,
+    extraInTarget,
+    secretFindingsCount: secretScan.totalFindings,
+  };
+}

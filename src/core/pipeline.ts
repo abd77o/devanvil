@@ -3,6 +3,7 @@ import { hashText } from './crypto.js';
 import { decodeText, encodeText } from './encoding.js';
 import { decodeJwt } from './jwt.js';
 import { testRegex } from './regex.js';
+import { scanSecrets } from './secrets.js';
 import { safeJsonParse } from './security.js';
 
 export type PipelineOpId =
@@ -33,6 +34,7 @@ export type PipelineOpId =
   | 'jsonpath'
   | 'sql_format'
   | 'jwt_decode'
+  | 'redact_secrets'
   | 'sha256'
   | 'sha512'
   | 'regex_replace';
@@ -94,6 +96,7 @@ export const PIPELINE_OPERATIONS: Array<{
   { id: 'jsonpath', label: 'JSONPath Extract', category: 'Data', arg1Label: 'Path (e.g. $.items[*].name)' },
   { id: 'sql_format', label: 'SQL Format', category: 'Data' },
   { id: 'jwt_decode', label: 'JWT Decode -> JSON', category: 'Security' },
+  { id: 'redact_secrets', label: 'Redact Secrets & API Keys', category: 'Security' },
   { id: 'sha256', label: 'SHA-256 Digest', category: 'Crypto' },
   { id: 'sha512', label: 'SHA-512 Digest', category: 'Crypto' },
 ];
@@ -163,6 +166,8 @@ function runSingleStep(current: string, step: PipelineStep): string {
       return formatSql(current);
     case 'jwt_decode':
       return JSON.stringify(decodeJwt(current), null, 2);
+    case 'redact_secrets':
+      return scanSecrets(current).redactedText;
     case 'sha256':
       return hashText(current, 'sha256').hex;
     case 'sha512':

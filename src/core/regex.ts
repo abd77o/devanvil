@@ -1,4 +1,4 @@
-import { runInNewContext } from 'node:vm';
+import { Script } from 'node:vm';
 
 export interface ReDoSAnalysis {
   risk: 'safe' | 'caution' | 'high';
@@ -284,6 +284,44 @@ export function explainRegex(pattern: string): RegexTokenExplanation[] {
 
 const VALID_FLAGS = new Set(['g', 'i', 'm', 's', 'u', 'd']);
 
+// Pre-compiled VM script avoids re-parsing runner source on every regex test call
+const REGEX_RUNNER_SCRIPT = new Script(`
+  const re = new RegExp(pattern, flags);
+  const out = [];
+  if (flags.includes('g')) {
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      out.push({
+        index: m.index,
+        end: m.index + m[0].length,
+        match: m[0],
+        groups: Array.prototype.slice.call(m, 1).map(g => g === undefined ? '' : String(g)),
+        namedGroups: m.groups ? Object.assign({}, m.groups) : {}
+      });
+      if (out.length >= maxMatches) {
+        result.truncated = true;
+        break;
+      }
+      if (m[0].length === 0) re.lastIndex++;
+    }
+  } else {
+    const m = re.exec(text);
+    if (m) {
+      out.push({
+        index: m.index,
+        end: m.index + m[0].length,
+        match: m[0],
+        groups: Array.prototype.slice.call(m, 1).map(g => g === undefined ? '' : String(g)),
+        namedGroups: m.groups ? Object.assign({}, m.groups) : {}
+      });
+    }
+  }
+  result.matches = out;
+  if (typeof replacement === 'string') {
+    result.replaced = text.replace(new RegExp(pattern, flags), replacement);
+  }
+`);
+
 /**
  * Safely tests a regular expression inside an isolated VM context with a hard 250ms timeout.
  */
@@ -319,45 +357,8 @@ export function testRegex(
     result: { matches: [] as RegexMatchItem[], truncated: false, replaced: undefined as string | undefined },
   };
 
-  const script = `
-    const re = new RegExp(pattern, flags);
-    const out = [];
-    if (flags.includes('g')) {
-      let m;
-      while ((m = re.exec(text)) !== null) {
-        out.push({
-          index: m.index,
-          end: m.index + m[0].length,
-          match: m[0],
-          groups: Array.prototype.slice.call(m, 1).map(g => g === undefined ? '' : String(g)),
-          namedGroups: m.groups ? Object.assign({}, m.groups) : {}
-        });
-        if (out.length >= maxMatches) {
-          result.truncated = true;
-          break;
-        }
-        if (m[0].length === 0) re.lastIndex++;
-      }
-    } else {
-      const m = re.exec(text);
-      if (m) {
-        out.push({
-          index: m.index,
-          end: m.index + m[0].length,
-          match: m[0],
-          groups: Array.prototype.slice.call(m, 1).map(g => g === undefined ? '' : String(g)),
-          namedGroups: m.groups ? Object.assign({}, m.groups) : {}
-        });
-      }
-    }
-    result.matches = out;
-    if (typeof replacement === 'string') {
-      result.replaced = text.replace(new RegExp(pattern, flags), replacement);
-    }
-  `;
-
   try {
-    runInNewContext(script, sandbox, { timeout: timeoutMs });
+    REGEX_RUNNER_SCRIPT.runInNewContext(sandbox, { timeout: timeoutMs });
   } catch (err) {
     const msg = (err as Error).message || '';
     if (msg.includes('timed out')) {

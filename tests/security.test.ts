@@ -11,10 +11,12 @@ import {
   generateAsymmetricKeyPair,
   isOriginAllowed,
   isPrivateIp,
+  parseOpenApiSpec,
   parseToml,
   parseYaml,
   queryJsonPath,
   safeJsonParse,
+  SECRET_RULES,
   signJwt,
   testRegex,
   validateProxyTargetUrl,
@@ -138,6 +140,44 @@ describe('Security: Prototype Pollution, ReDoS, Zip-Bomb & JWT Confusion', () =>
     assert.equal(isOriginAllowed('https://evil.attacker.example', 'localhost:4321'), false);
     assert.equal(isOriginAllowed('null', 'localhost:4321'), false);
   });
+
+  it('verifies every built-in secret scanner regex is ReDoS-safe and OpenAPI guards circular $ref loops', () => {
+    for (const rule of SECRET_RULES) {
+      const check = analyzeReDoS(rule.pattern);
+      assert.notEqual(check.risk, 'high', `Built-in secret rule ${rule.id} triggered high ReDoS risk`);
+    }
+
+    const circularSpec = JSON.stringify({
+      openapi: '3.0.3',
+      info: { title: 'LoopTest', version: '1.0' },
+      paths: {
+        '/node': {
+          get: {
+            responses: {
+              '200': {
+                content: { 'application/json': { schema: { $ref: '#/components/schemas/Node' } } },
+              },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          Node: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              child: { $ref: '#/components/schemas/Node' },
+            },
+          },
+        },
+      },
+    });
+    const parsed = parseOpenApiSpec(circularSpec);
+    assert.equal(parsed.endpointCount, 1);
+    const sample = parsed.endpoints[0]?.sampleResponse as Record<string, unknown>;
+    assert.deepEqual(sample.child, { $circularRef: '#/components/schemas/Node' });
+  });
 });
 
 describe('Security: HTTP Server Defenses (Traversal, CSRF Origin, Headers, Body Limit, Live SSRF)', () => {
@@ -216,6 +256,25 @@ describe('Security: HTTP Server Defenses (Traversal, CSRF Origin, Headers, Body 
           ),
         /CRLF/i,
       );
+
+      // 7. Malformed runtime JSON field types return clean 400 (no TypeError crashes)
+      const badType = await fetch(`${info.url}/api/jwt/decode`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: 12345 }),
+      });
+      assert.equal(badType.status, 400);
+
+      const badSteps = await fetch(`${info.url}/api/pipeline/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ input: 'hi', steps: 'not-an-array' }),
+      });
+      assert.equal(badSteps.status, 400);
+
+      // 8. Slowloris server timeouts are configured
+      assert.ok(app.server.headersTimeout > 0 && app.server.headersTimeout <= 15_000);
+      assert.ok(app.server.requestTimeout > 0 && app.server.requestTimeout <= 60_000);
     } finally {
       await app.stop();
       await new Promise<void>((resolve) => secretInternal.close(() => resolve()));

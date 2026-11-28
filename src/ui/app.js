@@ -191,7 +191,8 @@
       const pill = document.getElementById('securityPill');
       pill.textContent = '';
       pill.appendChild(h('span', { class: 'dot dot-ok' }));
-      pill.appendChild(h('span', {}, `0 deps · Node ${health.nodeVersion}`));
+      const rss = health.metrics?.memoryRssMb ? ` · ${health.metrics.memoryRssMb}MB` : '';
+      pill.appendChild(h('span', {}, `0 deps · ${health.nodeVersion}${rss}`));
     } catch {
       // ignore if offline
     }
@@ -255,6 +256,19 @@
     void loadHealth();
   }
 
-  window.DevAnvil = { h, api, toast, copyText, registerTool, selectTool };
+  let pendingApiRequest = null;
+
+  function openInApiStudio(reqData) {
+    pendingApiRequest = reqData;
+    selectTool('api-studio');
+  }
+
+  function consumePendingApiRequest() {
+    const req = pendingApiRequest;
+    pendingApiRequest = null;
+    return req;
+  }
+
+  window.DevAnvil = { h, api, toast, copyText, registerTool, selectTool, openInApiStudio, consumePendingApiRequest };
   window.addEventListener('DOMContentLoaded', boot);
 })();

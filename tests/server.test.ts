@@ -19,11 +19,30 @@ describe('Server Integration: Health, Mock API, Webhook SSE & Local Proxy', () =
       assert.equal(health.name, 'DevAnvil');
       assert.equal(health.runtimeDependencies, 0);
 
-      // Static UI assets load cleanly
-      for (const asset of ['/', '/styles.css', '/app.js', '/tools-network.js', '/tools-security.js', '/tools-data.js', '/tools-ops.js', '/favicon.svg']) {
+      // Static UI assets load cleanly with ETag + 304 caching + Gzip compression
+      for (const asset of ['/', '/styles.css', '/app.js', '/tools-network.js', '/tools-pro.js', '/tools-security.js', '/tools-data.js', '/tools-ops.js', '/favicon.svg']) {
         const res = await fetch(`${info.url}${asset}`);
         assert.equal(res.status, 200, `Expected ${asset} to return 200`);
+        assert.ok(res.headers.get('etag'), `Expected ETag on ${asset}`);
       }
+      const firstJs = await fetch(`${info.url}/app.js`);
+      const etag = firstJs.headers.get('etag')!;
+      const cached304 = await fetch(`${info.url}/app.js`, { headers: { 'If-None-Match': etag } });
+      assert.equal(cached304.status, 304);
+
+      // OpenAPI 1-click mount -> live /mock/* endpoint
+      const oaMount = await fetch(`${info.url}/api/openapi/mount`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spec: 'openapi: 3.0.3\ninfo:\n  title: TestAPI\n  version: 1.0.0\npaths:\n  /widgets/{wid}:\n    get:\n      responses:\n        "200":\n          content:\n            application/json:\n              schema:\n                type: object\n                properties:\n                  wid:\n                    type: string\n',
+        }),
+      });
+      assert.equal(oaMount.status, 201);
+      const widgetResp = await fetch(`${info.url}/mock/widgets/W-900`);
+      assert.equal(widgetResp.status, 200);
+      const widgetData = (await widgetResp.json()) as { wid: string };
+      assert.equal(widgetData.wid, 'W-900');
 
       // Mock API CRUD + live template interpolation
       const createRes = await fetch(`${info.url}/api/mocks`, {
@@ -144,7 +163,7 @@ describe('CLI End-to-End Execution', () => {
     }).trim();
 
   it('executes core CLI commands accurately', () => {
-    assert.equal(runCli(['--version']), 'devanvil v1.0.0');
+    assert.equal(runCli(['--version']), 'devanvil v1.1.0');
     assert.equal(runCli(['hash', 'sha256', 'abc']), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
     assert.equal(runCli(['encode', 'base64', 'DevAnvil']), 'RGV2QW52aWw=');
     assert.equal(runCli(['decode', 'base64', 'RGV2QW52aWw=']), 'DevAnvil');
@@ -162,5 +181,11 @@ describe('CLI End-to-End Execution', () => {
 
     const cidr = JSON.parse(runCli(['cidr', '10.0.0.0/24'])) as { usableHosts: number };
     assert.equal(cidr.usableHosts, 254);
+
+    const redacted = runCli(['scan', '--redact'], 'AWS=AKIAIOSFODNN7EXAMPLE');
+    assert.equal(redacted, 'AWS=[REDACTED:AWS_ACCESS_KEY]');
+
+    const tokInfo = JSON.parse(runCli(['tokens'], 'Hello DevAnvil v1.1')) as { estimatedBaseTokens: number };
+    assert.ok(tokInfo.estimatedBaseTokens >= 3);
   });
 });

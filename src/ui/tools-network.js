@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const { h, api, toast, copyText, registerTool } = window.DevAnvil;
+  const { h, api, toast, copyText, registerTool, openInApiStudio, consumePendingApiRequest } = window.DevAnvil;
 
   // ───────────────────────────────────────────────────────────────────────────
   // 1. CORS-Free API Studio
@@ -13,34 +13,53 @@
     subtitle: 'CORS-free HTTP client with timings, cURL import & multi-language codegen',
     keywords: ['http', 'rest', 'postman', 'curl', 'fetch', 'request', 'proxy', 'api'],
     render(root) {
-      let method = 'GET';
+      const pending = consumePendingApiRequest ? consumePendingApiRequest() : null;
+      let method = pending?.method || 'GET';
       let respTab = 'body';
       let codeLang = 'curl';
       let lastResponse = null;
       let lastSnippets = null;
 
+      function loadHistory() {
+        try {
+          return JSON.parse(localStorage.getItem('devanvil.apiHistory') || '[]');
+        } catch {
+          return [];
+        }
+      }
+      function saveHistory(entry) {
+        const list = loadHistory().filter((x) => !(x.method === entry.method && x.url === entry.url));
+        list.unshift(entry);
+        localStorage.setItem('devanvil.apiHistory', JSON.stringify(list.slice(0, 12)));
+        renderHistory();
+      }
+
       const methodSel = h(
         'select',
         { style: { width: '115px', flexShrink: '0', fontFamily: 'var(--font-mono)', fontWeight: '700' }, onChange: (e) => { method = e.target.value; } },
-        ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => h('option', { value: m }, m)),
+        ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => h('option', { value: m, selected: m === method }, m)),
       );
       const urlInput = h('input', {
         type: 'url',
-        value: 'https://httpbin.org/json',
+        value: pending?.url || 'https://httpbin.org/json',
         placeholder: 'https://api.example.com/v1/resource',
         class: 'mono',
         style: { flex: '1' },
       });
       const sendBtn = h('button', { type: 'button', class: 'btn btn-primary', onClick: sendRequest }, 'Send Request');
 
+      const initialHeadersText = pending?.headers
+        ? Object.entries(pending.headers).map(([k, v]) => `${k}: ${v}`).join('\n')
+        : 'Accept: application/json\nUser-Agent: DevAnvil/1.1';
+
       const headersArea = h('textarea', {
         rows: 5,
-        value: 'Accept: application/json\nUser-Agent: DevAnvil/1.0',
+        value: initialHeadersText,
         placeholder: 'Header-Name: value (one per line)',
       });
       const bodyArea = h('textarea', {
         rows: 6,
-        value: '{\n  "tool": "DevAnvil",\n  "offline": true\n}',
+        value: pending?.body !== undefined ? pending.body : '{\n  "tool": "DevAnvil",\n  "offline": true\n}',
         placeholder: 'Request body (JSON, text, form data)…',
       });
       const curlImportInput = h('input', {
@@ -48,6 +67,59 @@
         class: 'mono',
         placeholder: 'Paste a curl command to import… e.g. curl -X POST https://httpbin.org/post -H "Content-Type: application/json" -d \'{"ok":1}\'',
       });
+
+      // Auth helper bar
+      const authTypeSel = h(
+        'select',
+        { style: { width: '140px' } },
+        [
+          ['none', 'Auth: None'],
+          ['bearer', 'Bearer Token'],
+          ['apikey', 'X-API-Key'],
+          ['basic', 'Basic Auth (u:p)'],
+        ].map(([v, l]) => h('option', { value: v }, l)),
+      );
+      const authValInput = h('input', { type: 'password', class: 'mono', placeholder: 'Token, API key, or user:pass (injected into request headers)', style: { flex: '1' } });
+      const historyRow = h('div', { class: 'row' });
+
+      function renderHistory() {
+        const list = loadHistory();
+        historyRow.textContent = '';
+        if (!list.length) {
+          historyRow.appendChild(h('span', { style: { fontSize: '11.5px', color: 'var(--text-dim)' } }, 'No recent requests yet'));
+          return;
+        }
+        for (const item of list.slice(0, 6)) {
+          historyRow.appendChild(
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'btn btn-ghost btn-xs mono',
+                onClick: () => {
+                  method = item.method;
+                  methodSel.value = item.method;
+                  urlInput.value = item.url;
+                  headersArea.value = item.headers || '';
+                  bodyArea.value = item.body || '';
+                  void refreshCodegen();
+                },
+              },
+              `${item.method} ${item.url.replace(/^https?:\/\//, '').slice(0, 28)}`,
+            ),
+          );
+        }
+      }
+
+      function buildEffectiveHeaders() {
+        const hdrs = parseHeadersText(headersArea.value);
+        const aType = authTypeSel.value;
+        const aVal = authValInput.value.trim();
+        if (aType === 'bearer' && aVal) hdrs['Authorization'] = `Bearer ${aVal}`;
+        else if (aType === 'apikey' && aVal) hdrs['X-API-Key'] = aVal;
+        else if (aType === 'basic' && aVal) hdrs['Authorization'] = `Basic ${btoa(aVal)}`;
+        return hdrs;
+      }
 
       const statusMeta = h('div', { class: 'row' });
       const responseContent = h('pre', { class: 'code-box' }, 'Send a request to inspect status, headers, response body & timings.');
@@ -65,7 +137,7 @@
       async function refreshCodegen() {
         try {
           lastSnippets = await api('/api/curl/generate', {
-            body: { method, url: urlInput.value, headers: parseHeadersText(headersArea.value), body: bodyArea.value },
+            body: { method, url: urlInput.value, headers: buildEffectiveHeaders(), body: bodyArea.value },
           });
           codeOutput.textContent = lastSnippets[codeLang] || '';
         } catch (err) {
@@ -116,10 +188,11 @@
             body: {
               method,
               url: urlInput.value.trim(),
-              headers: parseHeadersText(headersArea.value),
+              headers: buildEffectiveHeaders(),
               body: bodyArea.value,
             },
           });
+          saveHistory({ method, url: urlInput.value.trim(), headers: headersArea.value, body: bodyArea.value });
           renderResponseView();
           await refreshCodegen();
           toast(`Received HTTP ${lastResponse.status} in ${lastResponse.timings.totalMs}ms`, 'ok');
@@ -210,6 +283,8 @@
             h('button', { type: 'button', class: 'btn btn-sm', onClick: importCurl }, 'Import cURL'),
             h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: refreshCodegen }, 'Generate Code'),
           ),
+          h('div', { class: 'row' }, authTypeSel, authValInput),
+          h('div', { class: 'row' }, h('span', { style: { fontSize: '11.5px', color: 'var(--text-dim)' } }, 'Recent:'), historyRow),
         ),
         h(
           'div',
@@ -248,6 +323,7 @@
       );
 
       root.appendChild(layout);
+      renderHistory();
       void refreshCodegen();
     },
   });
@@ -406,7 +482,32 @@
               'div',
               { class: 'row-between' },
               h('div', { class: 'row' }, h('span', { class: 'badge badge-ok' }, ev.method), h('span', { class: 'mono' }, ev.path), h('span', { class: 'badge badge-subtle' }, `${ev.sizeBytes} B`)),
-              h('span', { class: 'mono', style: { fontSize: '11px', color: 'var(--text-dim)' } }, ev.receivedAt.slice(11, 23) + 'Z'),
+              h(
+                'div',
+                { class: 'row' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: 'btn btn-ghost btn-xs',
+                    onClick: (e) => {
+                      e.stopPropagation();
+                      const cleanHeaders = {};
+                      for (const [hk, hv] of Object.entries(ev.headers || {})) {
+                        if (!['host', 'content-length', 'connection'].includes(hk.toLowerCase())) cleanHeaders[hk] = hv;
+                      }
+                      openInApiStudio({
+                        method: ev.method,
+                        url: `${window.location.origin}/hook/${activeChannel}${ev.path}`,
+                        headers: cleanHeaders,
+                        body: ev.body || '',
+                      });
+                    },
+                  },
+                  'Replay -> API Studio',
+                ),
+                h('span', { class: 'mono', style: { fontSize: '11px', color: 'var(--text-dim)' } }, ev.receivedAt.slice(11, 23) + 'Z'),
+              ),
             ),
           );
           webhookFeed.appendChild(row);
@@ -469,7 +570,28 @@
             h('div', {}, h('label', { class: 'field-label' }, 'Response Body (supports {{param.id}}, {{query.x}}, {{timestamp}}, {{uuid}})'), mockBody),
             h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn btn-primary', onClick: createMock }, 'Add Mock Route')),
           ),
-          h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Active Mock Routes'), mockList),
+          h(
+            'div',
+            { class: 'card' },
+            h(
+              'div',
+              { class: 'row-between' },
+              h('h2', { class: 'card-title' }, 'Active Mock Routes'),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn-ghost btn-xs',
+                  onClick: async () => {
+                    const data = await api('/api/mocks');
+                    await copyText(JSON.stringify(data.routes, null, 2), 'Exported mock routes JSON to clipboard');
+                  },
+                },
+                'Export JSON',
+              ),
+            ),
+            mockList,
+          ),
           h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Live Mock Test Output'), mockPreview),
         ),
         h(

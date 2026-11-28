@@ -1,8 +1,10 @@
-import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import * as http from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { convertData, formatSql, queryJsonPath, type DataFormat } from '../core/converters.js';
 import { describeCron, getNextCronRuns, parseTimestamp } from '../core/cron.js';
 import {
@@ -24,6 +26,7 @@ import { generateCodeSnippets, parseCurlCommand } from '../core/curl.js';
 import { diffJsonSemantic, diffText } from '../core/diff.js';
 import { decodeText, encodeText, type EncodingCodec } from '../core/encoding.js';
 import { decodeJwt, signJwt, verifyJwt, type JwtAlgorithm } from '../core/jwt.js';
+import { analyzeLlmText, compactContextText } from '../core/llm-tokens.js';
 import {
   calculateCidr,
   checkColorContrast,
@@ -31,8 +34,10 @@ import {
   parseChmod,
   parseHexColor,
 } from '../core/network.js';
+import { openApiToMockRoutes, parseOpenApiSpec } from '../core/openapi.js';
 import { PIPELINE_OPERATIONS, runPipeline, type PipelineStep } from '../core/pipeline.js';
 import { REGEX_PRESETS, testRegex } from '../core/regex.js';
+import { analyzeEnvFile, scanSecrets } from '../core/secrets.js';
 import {
   assertSafeChannelName,
   DEFAULT_MAX_BODY_BYTES,
@@ -40,8 +45,10 @@ import {
   safeJsonParse,
 } from '../core/security.js';
 import { executeProxyRequest } from './http-proxy.js';
-import { MockStore } from './mock-store.js';
+import { MockStore, type MockRouteInput } from './mock-store.js';
 import { WebhookStore } from './webhook-store.js';
+
+export const DEVANVIL_VERSION = '1.1.0';
 
 export interface DevAnvilServerOptions {
   host?: string;
@@ -63,7 +70,9 @@ const MIME_TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-const CSP_POLICY = [
+const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.txt']);
+
+const CSP_BASE = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self'",
@@ -75,11 +84,59 @@ const CSP_POLICY = [
   "form-action 'self'",
 ].join('; ');
 
+const CSP_STRICT_FRAME = `${CSP_BASE}; frame-ancestors 'none'`;
+
+interface CachedAsset {
+  mtimeMs: number;
+  mime: string;
+  etag: string;
+  raw: Buffer;
+  gzipped?: Buffer;
+  isHtml: boolean;
+}
+
+function asString(val: unknown, fallback = ''): string {
+  if (val === undefined || val === null) return fallback;
+  if (typeof val !== 'string') {
+    throw Object.assign(new Error('Expected string input parameter'), { statusCode: 400 });
+  }
+  return val;
+}
+
+function asOptionalString(val: unknown): string | undefined {
+  if (val === undefined || val === null || val === '') return undefined;
+  if (typeof val !== 'string') {
+    throw Object.assign(new Error('Expected string input parameter'), { statusCode: 400 });
+  }
+  return val;
+}
+
+function asOptionalNumber(val: unknown): number | undefined {
+  if (val === undefined || val === null || val === '') return undefined;
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) {
+    throw Object.assign(new Error('Expected finite numeric parameter'), { statusCode: 400 });
+  }
+  return n;
+}
+
+function asStringMap(val: unknown): Record<string, string> | undefined {
+  if (val === undefined || val === null) return undefined;
+  if (typeof val !== 'object' || Array.isArray(val)) {
+    throw Object.assign(new Error('Expected key-value map object'), { statusCode: 400 });
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    out[k] = String(v ?? '');
+  }
+  return out;
+}
+
 function applySecurityHeaders(res: ServerResponse, denyIframe: boolean): void {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
-  res.setHeader('Content-Security-Policy', denyIframe ? `${CSP_POLICY}; frame-ancestors 'none'` : CSP_POLICY);
+  res.setHeader('Content-Security-Policy', denyIframe ? CSP_STRICT_FRAME : CSP_BASE);
   if (denyIframe) {
     res.setHeader('X-Frame-Options', 'DENY');
   }
@@ -125,7 +182,11 @@ async function readBody(req: IncomingMessage, maxBytes = DEFAULT_MAX_BODY_BYTES)
 async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage): Promise<T> {
   const raw = await readBody(req);
   if (!raw.trim()) return {} as T;
-  return safeJsonParse<T>(raw);
+  const parsed = safeJsonParse<unknown>(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw Object.assign(new Error('JSON request body must be an object'), { statusCode: 400 });
+  }
+  return parsed as T;
 }
 
 function resolveUiDir(customDir?: string): string {
@@ -152,10 +213,12 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
   const allowPrivateProxy = Boolean(options.allowPrivateProxy);
   const denyIframe = Boolean(options.denyIframe);
   const uiRoot = resolveUiDir(options.uiDir);
+  const realUiRoot = existsSync(uiRoot) ? realpathSync(uiRoot) : uiRoot;
   const startedAt = Date.now();
 
   const mockStore = new MockStore(true);
   const webhookStore = new WebhookStore();
+  const assetCache = new Map<string, CachedAsset>();
 
   const server = http.createServer((req, res) => {
     void handleRequest(req, res).catch((err: Error & { statusCode?: number }) => {
@@ -167,6 +230,12 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       }
     });
   });
+
+  // Slowloris & connection exhaustion hardening
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 30_000;
+  server.keepAliveTimeout = 5_000;
+  server.maxHeadersCount = 64;
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = (req.method ?? 'GET').toUpperCase();
@@ -181,7 +250,6 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       urlObj.searchParams.forEach((v, k) => {
         query[k] = v;
       });
-      // Drain incoming body safely so keep-alive sockets stay clean
       await readBody(req, 512 * 1024);
       const matched = mockStore.match(method, relativePath, query);
       if (!matched) {
@@ -192,7 +260,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
             error: 'No matching DevAnvil mock route',
             method,
             path: relativePath,
-            hint: 'Create or enable a route in DevAnvil -> Mock & Webhooks',
+            hint: 'Create a route in Mock & Webhooks or import an OpenAPI spec.',
           },
           denyIframe,
         );
@@ -247,7 +315,6 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
 
     // 3. Internal Workbench API: /api/*
     if (pathname.startsWith('/api/')) {
-      // Cross-site request forgery protection for mutating browser calls
       if (method !== 'GET' && method !== 'HEAD') {
         const origin = req.headers.origin;
         if (!isOriginAllowed(origin, req.headers.host)) {
@@ -255,18 +322,16 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
           return;
         }
       }
-
       await handleApiRoute(method, pathname, urlObj, req, res);
       return;
     }
 
-    // 4. Static Web Studio UI
+    // 4. Static Web Studio UI (cached + ETag + Gzip)
     if (method !== 'GET' && method !== 'HEAD') {
       sendJson(res, 405, { error: 'Method Not Allowed' }, denyIframe);
       return;
     }
-
-    await serveStaticUi(rawUrl, pathname, req, res);
+    serveStaticUi(rawUrl, pathname, req, res);
   }
 
   async function handleApiRoute(
@@ -277,20 +342,30 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     res: ServerResponse,
   ): Promise<void> {
     if (method === 'GET' && pathname === '/api/health') {
+      const mem = process.memoryUsage();
       sendJson(
         res,
         200,
         {
           name: 'DevAnvil',
-          version: '1.0.0',
+          version: DEVANVIL_VERSION,
           status: 'ok',
           uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
           nodeVersion: process.version,
           runtimeDependencies: 0,
+          metrics: {
+            memoryRssMb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
+            heapUsedMb: Math.round((mem.heapUsed / 1024 / 1024) * 10) / 10,
+            mockRoutesCount: mockStore.list().length,
+            totalMockHits: mockStore.totalHits(),
+            webhookChannelsCount: webhookStore.listChannels().length,
+            activeSseClients: webhookStore.totalListeners(),
+          },
           security: {
             ssrfGuard: allowPrivateProxy ? 'permissive (private IPs enabled)' : 'strict (private/metadata IPs blocked)',
             originGuard: 'active',
             csp: 'strict-self',
+            slowlorisTimeouts: 'active',
             bindHost,
           },
         },
@@ -301,26 +376,20 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
 
     // API Studio Proxy
     if (method === 'POST' && pathname === '/api/proxy') {
-      const body = await readJsonBody<{
-        method?: string;
-        url?: string;
-        headers?: Record<string, string>;
-        body?: string;
-        timeoutMs?: number;
-        followRedirects?: boolean;
-      }>(req);
-      if (!body.url) {
+      const body = await readJsonBody(req);
+      const targetUrl = asString(body.url);
+      if (!targetUrl) {
         sendJson(res, 400, { error: 'Target URL is required' }, denyIframe);
         return;
       }
       const result = await executeProxyRequest(
         {
-          method: body.method ?? 'GET',
-          url: body.url,
-          headers: body.headers,
-          body: body.body,
-          timeoutMs: body.timeoutMs,
-          followRedirects: body.followRedirects,
+          method: asString(body.method, 'GET'),
+          url: targetUrl,
+          headers: asStringMap(body.headers),
+          body: asString(body.body, ''),
+          timeoutMs: asOptionalNumber(body.timeoutMs),
+          followRedirects: body.followRedirects !== false,
         },
         { allowPrivate: allowPrivateProxy },
       );
@@ -329,51 +398,61 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     }
 
     if (method === 'POST' && pathname === '/api/curl/parse') {
-      const body = await readJsonBody<{ command?: string }>(req);
-      sendJson(res, 200, parseCurlCommand(body.command ?? ''), denyIframe);
+      const body = await readJsonBody(req);
+      sendJson(res, 200, parseCurlCommand(asString(body.command)), denyIframe);
       return;
     }
 
     if (method === 'POST' && pathname === '/api/curl/generate') {
-      const body = await readJsonBody<{ method?: string; url?: string; headers?: Record<string, string>; body?: string }>(req);
+      const body = await readJsonBody(req);
       sendJson(
         res,
         200,
         generateCodeSnippets({
-          method: body.method ?? 'GET',
-          url: body.url ?? '',
-          headers: body.headers ?? {},
-          body: body.body ?? '',
+          method: asString(body.method, 'GET'),
+          url: asString(body.url, ''),
+          headers: asStringMap(body.headers) ?? {},
+          body: asString(body.body, ''),
         }),
         denyIframe,
       );
       return;
     }
 
-    // Mock API CRUD
+    // Mock API CRUD + Bulk Import
     if (method === 'GET' && pathname === '/api/mocks') {
       sendJson(res, 200, { routes: mockStore.list() }, denyIframe);
       return;
     }
+    if (method === 'POST' && pathname === '/api/mocks/import') {
+      const body = await readJsonBody(req);
+      if (!Array.isArray(body.routes)) {
+        sendJson(res, 400, { error: 'Expected "routes" array in import payload' }, denyIframe);
+        return;
+      }
+      const imported = mockStore.importRoutes(body.routes as MockRouteInput[], Boolean(body.replace));
+      sendJson(res, 201, { importedCount: imported.length, routes: mockStore.list() }, denyIframe);
+      return;
+    }
     if (method === 'POST' && pathname === '/api/mocks') {
-      const body = await readJsonBody<{
-        method?: string;
-        path?: string;
-        status?: number;
-        headers?: Record<string, string>;
-        body?: string;
-        delayMs?: number;
-        enabled?: boolean;
-      }>(req);
-      const created = mockStore.create({ ...body, path: body.path ?? '' });
+      const body = await readJsonBody(req);
+      const created = mockStore.create({
+        method: asString(body.method, 'GET'),
+        path: asString(body.path),
+        status: asOptionalNumber(body.status),
+        headers: asStringMap(body.headers),
+        body: asString(body.body, ''),
+        delayMs: asOptionalNumber(body.delayMs),
+        enabled: body.enabled !== false,
+      });
       sendJson(res, 201, created, denyIframe);
       return;
     }
     if (pathname.startsWith('/api/mocks/')) {
       const id = pathname.slice('/api/mocks/'.length);
       if (method === 'PATCH' || method === 'PUT') {
-        const body = await readJsonBody<Record<string, unknown>>(req);
-        sendJson(res, 200, mockStore.update(id, body), denyIframe);
+        const body = await readJsonBody(req);
+        sendJson(res, 200, mockStore.update(id, body as Partial<MockRouteInput>), denyIframe);
         return;
       }
       if (method === 'DELETE') {
@@ -381,6 +460,58 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
         sendJson(res, deleted ? 200 : 404, { deleted }, denyIframe);
         return;
       }
+    }
+
+    // OpenAPI -> Instant Mock Server
+    if (method === 'POST' && pathname === '/api/openapi/parse') {
+      const body = await readJsonBody(req);
+      const parsed = parseOpenApiSpec(asString(body.spec));
+      sendJson(res, 200, parsed, denyIframe);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/openapi/mount') {
+      const body = await readJsonBody(req);
+      const parsed = parseOpenApiSpec(asString(body.spec));
+      const routes = openApiToMockRoutes(parsed);
+      const mounted = mockStore.importRoutes(routes, Boolean(body.replace));
+      sendJson(res, 201, { spec: parsed, mountedCount: mounted.length, routes: mockStore.list() }, denyIframe);
+      return;
+    }
+
+    // Secret Scanner & .env Validator
+    if (method === 'POST' && pathname === '/api/secrets/scan') {
+      const body = await readJsonBody(req);
+      const resScan = scanSecrets(asString(body.input), {
+        checkHighEntropy: body.checkHighEntropy !== false,
+        entropyThreshold: asOptionalNumber(body.entropyThreshold),
+      });
+      sendJson(res, 200, resScan, denyIframe);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/secrets/env') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, analyzeEnvFile(asString(body.env), asOptionalString(body.example)), denyIframe);
+      return;
+    }
+
+    // LLM Token & Context Budget Studio
+    if (method === 'POST' && pathname === '/api/llm/analyze') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, analyzeLlmText(asString(body.input)), denyIframe);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/llm/compact') {
+      const body = await readJsonBody(req);
+      sendJson(
+        res,
+        200,
+        compactContextText(asString(body.input), {
+          stripLineComments: Boolean(body.stripLineComments),
+          minifyJson: Boolean(body.minifyJson),
+        }),
+        denyIframe,
+      );
+      return;
     }
 
     // Webhook Inspector & Live SSE Stream
@@ -419,86 +550,75 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
 
     // JWT Studio
     if (method === 'POST' && pathname === '/api/jwt/decode') {
-      const body = await readJsonBody<{ token?: string }>(req);
-      sendJson(res, 200, decodeJwt(body.token ?? ''), denyIframe);
+      const body = await readJsonBody(req);
+      sendJson(res, 200, decodeJwt(asString(body.token)), denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/jwt/sign') {
-      const body = await readJsonBody<{
-        payload?: Record<string, unknown>;
-        secret?: string;
-        alg?: JwtAlgorithm;
-        expiresInSeconds?: number;
-        headerExtra?: Record<string, unknown>;
-      }>(req);
-      const token = signJwt(body.payload ?? {}, body.secret ?? '', {
-        alg: body.alg,
-        expiresInSeconds: body.expiresInSeconds,
-        headerExtra: body.headerExtra,
+      const body = await readJsonBody(req);
+      const payload = body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload)
+        ? (body.payload as Record<string, unknown>)
+        : {};
+      const token = signJwt(payload, asString(body.secret), {
+        alg: asOptionalString(body.alg) as JwtAlgorithm | undefined,
+        expiresInSeconds: asOptionalNumber(body.expiresInSeconds),
       });
       sendJson(res, 200, { token, decoded: decodeJwt(token) }, denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/jwt/verify') {
-      const body = await readJsonBody<{
-        token?: string;
-        secret?: string;
-        allowedAlgorithms?: JwtAlgorithm[];
-        clockToleranceSec?: number;
-      }>(req);
+      const body = await readJsonBody(req);
       sendJson(
         res,
         200,
-        verifyJwt(body.token ?? '', body.secret ?? '', {
-          allowedAlgorithms: body.allowedAlgorithms,
-          clockToleranceSec: body.clockToleranceSec,
+        verifyJwt(asString(body.token), asString(body.secret), {
+          allowedAlgorithms: Array.isArray(body.allowedAlgorithms) ? (body.allowedAlgorithms as JwtAlgorithm[]) : undefined,
+          clockToleranceSec: asOptionalNumber(body.clockToleranceSec),
         }),
         denyIframe,
       );
       return;
     }
     if (method === 'POST' && pathname === '/api/jwt/keypair') {
-      const body = await readJsonBody<{ type?: 'rsa' | 'ec' }>(req);
+      const body = await readJsonBody(req);
       sendJson(res, 200, generateAsymmetricKeyPair(body.type === 'rsa' ? 'rsa' : 'ec'), denyIframe);
       return;
     }
 
     // Data Converters, JSONPath, SQL, Diff
     if (method === 'POST' && pathname === '/api/convert') {
-      const body = await readJsonBody<{
-        input?: string;
-        from?: Exclude<DataFormat, 'typescript' | 'jsonschema'>;
-        to?: DataFormat;
-        indent?: number;
-        sortKeys?: boolean;
-        minify?: boolean;
-      }>(req);
-      const output = convertData(body.input ?? '', body.from ?? 'json', body.to ?? 'yaml', {
-        indent: body.indent,
-        sortKeys: body.sortKeys,
-        minify: body.minify,
-      });
+      const body = await readJsonBody(req);
+      const output = convertData(
+        asString(body.input),
+        asString(body.from, 'json') as Exclude<DataFormat, 'typescript' | 'jsonschema'>,
+        asString(body.to, 'yaml') as DataFormat,
+        {
+          indent: asOptionalNumber(body.indent),
+          sortKeys: Boolean(body.sortKeys),
+          minify: Boolean(body.minify),
+        },
+      );
       sendJson(res, 200, { output }, denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/jsonpath') {
-      const body = await readJsonBody<{ input?: string; expression?: string }>(req);
-      const parsed = safeJsonParse(body.input ?? '{}');
-      const matches = queryJsonPath(parsed, body.expression ?? '$');
+      const body = await readJsonBody(req);
+      const parsed = safeJsonParse(asString(body.input, '{}'));
+      const matches = queryJsonPath(parsed, asString(body.expression, '$'));
       sendJson(res, 200, { count: matches.length, matches }, denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/sql/format') {
-      const body = await readJsonBody<{ sql?: string }>(req);
-      sendJson(res, 200, { formatted: formatSql(body.sql ?? '') }, denyIframe);
+      const body = await readJsonBody(req);
+      sendJson(res, 200, { formatted: formatSql(asString(body.sql)) }, denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/diff') {
-      const body = await readJsonBody<{ left?: string; right?: string; mode?: 'text' | 'json' }>(req);
+      const body = await readJsonBody(req);
       if (body.mode === 'json') {
-        sendJson(res, 200, diffJsonSemantic(body.left ?? '{}', body.right ?? '{}'), denyIframe);
+        sendJson(res, 200, diffJsonSemantic(asString(body.left, '{}'), asString(body.right, '{}')), denyIframe);
       } else {
-        sendJson(res, 200, diffText(body.left ?? '', body.right ?? ''), denyIframe);
+        sendJson(res, 200, diffText(asString(body.left), asString(body.right)), denyIframe);
       }
       return;
     }
@@ -509,11 +629,13 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       return;
     }
     if (method === 'POST' && pathname === '/api/regex/test') {
-      const body = await readJsonBody<{ pattern?: string; flags?: string; text?: string; replacement?: string }>(req);
+      const body = await readJsonBody(req);
       sendJson(
         res,
         200,
-        testRegex(body.pattern ?? '', body.flags ?? 'g', body.text ?? '', { replacement: body.replacement }),
+        testRegex(asString(body.pattern), asString(body.flags, 'g'), asString(body.text), {
+          replacement: asOptionalString(body.replacement),
+        }),
         denyIframe,
       );
       return;
@@ -521,59 +643,72 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
 
     // Crypto, Hashing, Encoding & IDs
     if (method === 'POST' && pathname === '/api/crypto/hash') {
-      const body = await readJsonBody<{ input?: string; algorithm?: HashAlgorithm; hmacSecret?: string }>(req);
-      const algo = body.algorithm ?? 'sha256';
-      const result = body.hmacSecret ? hmacText(body.input ?? '', body.hmacSecret, algo) : hashText(body.input ?? '', algo);
+      const body = await readJsonBody(req);
+      const algo = asString(body.algorithm, 'sha256') as HashAlgorithm;
+      const secret = asOptionalString(body.hmacSecret);
+      const result = secret ? hmacText(asString(body.input), secret, algo) : hashText(asString(body.input), algo);
       sendJson(res, 200, result, denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/crypto/aes') {
-      const body = await readJsonBody<{ mode?: 'encrypt' | 'decrypt'; input?: string; passphrase?: string }>(req);
+      const body = await readJsonBody(req);
       const output =
         body.mode === 'decrypt'
-          ? decryptAesGcm(body.input ?? '', body.passphrase ?? '')
-          : encryptAesGcm(body.input ?? '', body.passphrase ?? '');
+          ? decryptAesGcm(asString(body.input), asString(body.passphrase))
+          : encryptAesGcm(asString(body.input), asString(body.passphrase));
       sendJson(res, 200, { output }, denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/crypto/kdf') {
-      const body = await readJsonBody<{ password?: string; kdf?: 'scrypt' | 'pbkdf2'; saltHex?: string; iterations?: number }>(req);
-      sendJson(res, 200, deriveKey(body.password ?? '', body), denyIframe);
+      const body = await readJsonBody(req);
+      sendJson(
+        res,
+        200,
+        deriveKey(asString(body.password), {
+          kdf: body.kdf === 'pbkdf2' ? 'pbkdf2' : 'scrypt',
+          saltHex: asOptionalString(body.saltHex),
+          iterations: asOptionalNumber(body.iterations),
+        }),
+        denyIframe,
+      );
       return;
     }
     if (method === 'POST' && pathname === '/api/crypto/password') {
-      const body = await readJsonBody<{
-        length?: number;
-        uppercase?: boolean;
-        lowercase?: boolean;
-        numbers?: boolean;
-        symbols?: boolean;
-        excludeAmbiguous?: boolean;
-        count?: number;
-      }>(req);
-      const count = Math.min(Math.max(Math.floor(body.count ?? 1), 1), 20);
-      const items = Array.from({ length: count }, () => generatePassword(body));
+      const body = await readJsonBody(req);
+      const count = Math.min(Math.max(Math.floor(asOptionalNumber(body.count) ?? 1), 1), 20);
+      const items = Array.from({ length: count }, () =>
+        generatePassword({
+          length: asOptionalNumber(body.length),
+          uppercase: body.uppercase !== false,
+          lowercase: body.lowercase !== false,
+          numbers: body.numbers !== false,
+          symbols: body.symbols !== false,
+          excludeAmbiguous: Boolean(body.excludeAmbiguous),
+        }),
+      );
       sendJson(res, 200, { items }, denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/crypto/ids') {
-      const body = await readJsonBody<{ kind?: 'uuidv4' | 'uuidv7' | 'ulid' | 'nanoid' | 'apikey'; count?: number; prefix?: string; size?: number }>(req);
-      const count = Math.min(Math.max(Math.floor(body.count ?? 5), 1), 50);
-      const kind = body.kind ?? 'uuidv7';
+      const body = await readJsonBody(req);
+      const count = Math.min(Math.max(Math.floor(asOptionalNumber(body.count) ?? 5), 1), 50);
+      const kind = asString(body.kind, 'uuidv7');
+      const size = asOptionalNumber(body.size) ?? 21;
+      const prefix = asString(body.prefix, 'da_live');
       const ids = Array.from({ length: count }, () => {
         if (kind === 'uuidv4') return generateUuidV4();
         if (kind === 'ulid') return generateUlid();
-        if (kind === 'nanoid') return generateNanoId(body.size ?? 21);
-        if (kind === 'apikey') return generateApiKey(body.prefix ?? 'da_live');
+        if (kind === 'nanoid') return generateNanoId(size);
+        if (kind === 'apikey') return generateApiKey(prefix);
         return generateUuidV7();
       });
       sendJson(res, 200, { kind, ids }, denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/encode') {
-      const body = await readJsonBody<{ mode?: 'encode' | 'decode'; codec?: EncodingCodec; input?: string }>(req);
-      const codec = body.codec ?? 'base64';
-      const output = body.mode === 'decode' ? decodeText(body.input ?? '', codec) : encodeText(body.input ?? '', codec);
+      const body = await readJsonBody(req);
+      const codec = asString(body.codec, 'base64') as EncodingCodec;
+      const output = body.mode === 'decode' ? decodeText(asString(body.input), codec) : encodeText(asString(body.input), codec);
       sendJson(res, 200, { output }, denyIframe);
       return;
     }
@@ -584,41 +719,46 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       return;
     }
     if (method === 'POST' && pathname === '/api/pipeline/run') {
-      const body = await readJsonBody<{ input?: string; steps?: PipelineStep[] }>(req);
-      sendJson(res, 200, runPipeline(body.input ?? '', body.steps ?? []), denyIframe);
+      const body = await readJsonBody(req);
+      if (body.steps !== undefined && !Array.isArray(body.steps)) {
+        sendJson(res, 400, { error: 'Pipeline "steps" must be an array' }, denyIframe);
+        return;
+      }
+      sendJson(res, 200, runPipeline(asString(body.input), (body.steps as PipelineStep[]) ?? []), denyIframe);
       return;
     }
 
     // Cron & Timestamp
     if (method === 'POST' && pathname === '/api/cron') {
-      const body = await readJsonBody<{ expression?: string; count?: number }>(req);
-      const expr = body.expression ?? '*/15 * * * *';
-      sendJson(res, 200, { ...getNextCronRuns(expr, body.count ?? 10), description: describeCron(expr) }, denyIframe);
+      const body = await readJsonBody(req);
+      const expr = asString(body.expression, '*/15 * * * *');
+      sendJson(res, 200, { ...getNextCronRuns(expr, asOptionalNumber(body.count) ?? 10), description: describeCron(expr) }, denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/timestamp') {
-      const body = await readJsonBody<{ input?: string }>(req);
-      sendJson(res, 200, parseTimestamp(body.input ?? 'now'), denyIframe);
+      const body = await readJsonBody(req);
+      sendJson(res, 200, parseTimestamp(asString(body.input, 'now')), denyIframe);
       return;
     }
 
     // Network, Chmod, Color, HTTP Status
     if (method === 'POST' && pathname === '/api/utils/cidr') {
-      const body = await readJsonBody<{ cidr?: string }>(req);
-      sendJson(res, 200, calculateCidr(body.cidr ?? '192.168.1.0/24'), denyIframe);
+      const body = await readJsonBody(req);
+      sendJson(res, 200, calculateCidr(asString(body.cidr, '192.168.1.0/24')), denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/utils/chmod') {
-      const body = await readJsonBody<{ mode?: string }>(req);
-      sendJson(res, 200, parseChmod(body.mode ?? '755'), denyIframe);
+      const body = await readJsonBody(req);
+      sendJson(res, 200, parseChmod(asString(body.mode, '755')), denyIframe);
       return;
     }
     if (method === 'POST' && pathname === '/api/utils/color') {
-      const body = await readJsonBody<{ foreground?: string; background?: string }>(req);
-      if (body.background) {
-        sendJson(res, 200, checkColorContrast(body.foreground ?? '#FFFFFF', body.background), denyIframe);
+      const body = await readJsonBody(req);
+      const bg = asOptionalString(body.background);
+      if (bg) {
+        sendJson(res, 200, checkColorContrast(asString(body.foreground, '#FFFFFF'), bg), denyIframe);
       } else {
-        sendJson(res, 200, parseHexColor(body.foreground ?? '#F59E0B'), denyIframe);
+        sendJson(res, 200, parseHexColor(asString(body.foreground, '#F59E0B')), denyIframe);
       }
       return;
     }
@@ -639,7 +779,28 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     sendJson(res, 404, { error: `Unknown API endpoint: ${method} ${pathname}` }, denyIframe);
   }
 
-  async function serveStaticUi(rawUrl: string, pathname: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  function loadCachedAsset(realFile: string): CachedAsset {
+    const st = statSync(realFile);
+    const existing = assetCache.get(realFile);
+    if (existing && existing.mtimeMs === st.mtimeMs) {
+      return existing;
+    }
+    const raw = readFileSync(realFile);
+    const ext = extname(realFile).toLowerCase();
+    const etag = `"${createHash('sha256').update(raw).digest('base64url').slice(0, 20)}"`;
+    const entry: CachedAsset = {
+      mtimeMs: st.mtimeMs,
+      mime: MIME_TYPES[ext] ?? 'application/octet-stream',
+      etag,
+      raw,
+      isHtml: ext === '.html',
+      ...(COMPRESSIBLE_EXTS.has(ext) && raw.length > 512 ? { gzipped: gzipSync(raw) } : {}),
+    };
+    assetCache.set(realFile, entry);
+    return entry;
+  }
+
+  function serveStaticUi(rawUrl: string, pathname: string, req: IncomingMessage, res: ServerResponse): void {
     const rawPathPart = rawUrl.split('?')[0] ?? '/';
     if (rawPathPart.includes('\0') || pathname.includes('\0')) {
       sendJson(res, 400, { error: 'Invalid path' }, denyIframe);
@@ -656,7 +817,6 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       sendJson(res, 400, { error: 'Malformed URI encoding' }, denyIframe);
       return;
     }
-
     if (decodedPath.includes('..') || decodedPath.includes('\\')) {
       sendJson(res, 403, { error: 'Path traversal denied' }, denyIframe);
       return;
@@ -674,24 +834,39 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       return;
     }
 
-    const realUiRoot = realpathSync(uiRoot);
     const realFile = realpathSync(fullPath);
     if (realFile !== realUiRoot && !realFile.startsWith(realUiRoot + sep)) {
       sendJson(res, 403, { error: 'Path traversal denied' }, denyIframe);
       return;
     }
 
-    const mime = MIME_TYPES[extname(realFile).toLowerCase()] ?? 'application/octet-stream';
+    const asset = loadCachedAsset(realFile);
     applySecurityHeaders(res, denyIframe);
+
+    if (req.headers['if-none-match'] === asset.etag) {
+      res.writeHead(304, { ETag: asset.etag });
+      res.end();
+      return;
+    }
+
+    const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''));
+    const useGzip = Boolean(acceptsGzip && asset.gzipped);
+    const body = useGzip ? asset.gzipped! : asset.raw;
+
     res.writeHead(200, {
-      'Content-Type': mime,
-      'Cache-Control': extname(fullPath) === '.html' ? 'no-cache' : 'public, max-age=300',
+      'Content-Type': asset.mime,
+      'Content-Length': body.length,
+      ETag: asset.etag,
+      Vary: 'Accept-Encoding',
+      'Cache-Control': asset.isHtml ? 'no-cache' : 'public, max-age=300',
+      ...(useGzip ? { 'Content-Encoding': 'gzip' } : {}),
     });
+
     if (req.method === 'HEAD') {
       res.end();
       return;
     }
-    createReadStream(fullPath).pipe(res);
+    res.end(body);
   }
 
   return {

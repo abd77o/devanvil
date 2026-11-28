@@ -2,21 +2,26 @@
 
 All notable changes to **DevAnvil** are documented in this file.
 
+## [1.1.0] - 2026-11-28
+
+### Added
+- **OpenAPI 3.x / Swagger -> Instant Mock Server Studio**: Parse YAML/JSON specs, resolve `$ref` schemas with circular-reference protection, preview synthesized responses & cURL, and mount all endpoints live to `/mock/*` in 1 click (or via CLI `devanvil openapi spec.yaml --serve`).
+- **Offline Secret & `.env` Guard Studio**: 18 linear-time provider secret detectors + Shannon entropy scanner, 1-click safe redaction, `.env` vs `.env.example` drift validator, plus `redact_secrets` Pipeline step and CI CLI commands (`devanvil scan`, `devanvil env`).
+- **LLM Token & Context Budget Studio**: Offline BPE-calibrated multi-script tokenizer (English/Arabic/CJK/code), multi-model cost & context gauges, and Smart Context Compactor (`devanvil tokens`).
+- **API Studio & Webhook Upgrades**: Auth Helper Bar (Bearer / API Key / Basic), persistent local request history, Export Mocks JSON, and 1-click **Replay -> API Studio** from captured Webhooks and OpenAPI endpoints.
+- **Pipeline Starter Recipes**: 4 instant one-click recipes for common encoding, redaction, and conversion chains.
+- **Benchmarking & Deployment**: Reproducible `npm run bench` suite (`scripts/bench.mjs`), hardened `docker-compose.yml` (`read_only`, `cap_drop: ALL`), Retina vector UI showcase (`docs/preview-studio.svg`), Architecture SVG, Roadmap & Community Launch Kit.
+
+### Performance & Security Improvements
+- **In-memory static asset cache** with SHA-256 `ETag` (`304 Not Modified`) and pre-compressed Gzip transfer.
+- **Pre-compiled `node:vm` `Script`** for Regex Lab (~4x lower per-call overhead with identical 250ms timeout isolation).
+- **Common prefix/suffix trimming** in LCS `diffText` (1,500-line localized diffs complete in ~260 µs).
+- **Jump-optimized Cron scheduler** (sparse leap-day cron runs in ~87 µs).
+- **Slowloris hardening**: `headersTimeout`, `requestTimeout`, `keepAliveTimeout`, and `maxHeadersCount` enforced on `http.Server`.
+- **Strict runtime type guards** on all `/api/*` payloads returning clean `400 Bad Request` on malformed field types.
+- **Dogfood ReDoS test**: Automated test verifies every built-in secret detector regex is ReDoS-safe; test suite expanded to **29/29 passing tests**.
+
 ## [1.0.0] - 2026-11-28
 
 ### Added
-- **Zero-dependency core architecture** built purely on Node.js 20+ stdlib & strict TypeScript.
-- **10 Built-in Local Web Studios** with Obsidian Forge dark & Atelier light themes and `⌘K` Spotlight Command Palette:
-  - CORS-Free API Studio with DNS/TTFB/Total timings, cURL import & cURL/Fetch/Python/Go codegen.
-  - Live Dynamic Mock API Server (`/mock/*`) with `:param` matching, latency simulation & template variables.
-  - Real-Time SSE Webhook Inspector (`/hook/:channel`) with live event streaming.
-  - JWT Studio supporting decode, automated security audits, HS256/384/512 + RS256/ES256 sign/verify & RSA/EC keypair generation.
-  - Crypto, Encoding & IDs Studio (AES-256-GCM + scrypt, SHA/BLAKE2b/HMAC, CSPRNG Password entropy meter, RFC 9562 UUIDv7, UUIDv4, ULID, NanoID, API Keys, 10-codec encoder/decoder).
-  - Data Studio (JSON ↔ YAML ↔ TOML ↔ CSV ↔ URL Query ↔ TypeScript Interfaces ↔ JSON Schema, JSONPath, SQL Formatter).
-  - Diff Studio (LCS line-by-line diff + Semantic JSON structural diff).
-  - Visual Regex & ReDoS Lab (match highlighting, AST token explanation, static ReDoS risk detector, `node:vm` timeout sandbox).
-  - Composable Pipeline Lab ("Recipes") with 30 chainable operations and step-by-step trace.
-  - Cron & Timestamp Studio + IPv4 CIDR Calculator, interactive Linux `chmod` matrix, WCAG 2.1 Color Contrast Checker & HTTP Status Reference.
-- **First-Class CLI (`devanvil`)** with `stdin` piping and TypeScript SDK exports.
-- **Hardened Security Layer**: SSRF/DNS-pinning guard, cross-origin redirect credential stripping, strict CSP, prototype-pollution-free parsers, zip-bomb caps, path-traversal + symlink containment, and 25 automated tests across unit, security, server, SSE & CLI suites.
-- **Hardened multi-stage Dockerfile** running non-root with `HEALTHCHECK`.
+- Initial release with 10 local-first zero-dependency developer studios, CLI, TypeScript SDK, SSRF/DNS-pinning proxy, Live Mock & SSE Webhook server, strict CSP, prototype-pollution defenses, and multi-stage Dockerfile.

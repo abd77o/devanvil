@@ -1,0 +1,20 @@
+services:
+  devanvil:
+    build: .
+    container_name: devanvil
+    ports:
+      - "127.0.0.1:4321:4321"
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: "1.0"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 4321
+      # Set to "1" only if you explicitly want API Studio to call local/private IPs:
+      DEVANVIL_ALLOW_PRIVATE_PROXY: "0"

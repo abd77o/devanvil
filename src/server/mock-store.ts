@@ -173,6 +173,23 @@ export class MockStore {
     this.routes = [];
   }
 
+  importRoutes(inputs: MockRouteInput[], replace = false): MockRoute[] {
+    if (!Array.isArray(inputs)) {
+      throw new Error('Mock routes import expects an array');
+    }
+    if (replace) this.routes = [];
+    const created: MockRoute[] = [];
+    for (const item of inputs) {
+      if (this.routes.length >= MAX_MOCK_ROUTES) break;
+      created.push(this.create(item));
+    }
+    return created;
+  }
+
+  totalHits(): number {
+    return this.routes.reduce((sum, r) => sum + r.hits, 0);
+  }
+
   match(
     method: string,
     relativePath: string,
