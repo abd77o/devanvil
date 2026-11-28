@@ -1,0 +1,927 @@
+import { isDangerousKey, safeJsonParse, sanitizeObject } from './security.js';
+
+export type DataFormat = 'json' | 'yaml' | 'toml' | 'csv' | 'query' | 'typescript' | 'jsonschema';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// YAML Parser & Serializer (Zero-dependency, supports objects, arrays, quotes,
+// inline collections, comments, booleans, numbers, null, multiline | / > blocks)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function parseYamlScalar(raw: string): unknown {
+  const s = raw.trim();
+  if (s === '' || s === 'null' || s === '~' || s === 'Null' || s === 'NULL') return null;
+  if (s === 'true' || s === 'True' || s === 'TRUE') return true;
+  if (s === 'false' || s === 'False' || s === 'FALSE') return false;
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    if (s.startsWith('"')) {
+      try {
+        return JSON.parse(s);
+      } catch {
+        return s.slice(1, -1);
+      }
+    }
+    return s.slice(1, -1).replace(/''/g, "'");
+  }
+  if ((s.startsWith('[') && s.endsWith(']')) || (s.startsWith('{') && s.endsWith('}'))) {
+    try {
+      return safeJsonParse(s);
+    } catch {
+      if (s.startsWith('[') && s.endsWith(']')) {
+        const inner = s.slice(1, -1).trim();
+        if (!inner) return [];
+        return splitTopLevel(inner, ',').map((part) => parseYamlScalar(part));
+      }
+      if (s.startsWith('{') && s.endsWith('}')) {
+        const inner = s.slice(1, -1).trim();
+        const obj: Record<string, unknown> = Object.create(null);
+        if (!inner) return {};
+        for (const pair of splitTopLevel(inner, ',')) {
+          const colonIdx = findUnquotedChar(pair, ':');
+          if (colonIdx > 0) {
+            const k = stripQuotes(pair.slice(0, colonIdx).trim());
+            if (isDangerousKey(k)) continue;
+            const v = parseYamlScalar(pair.slice(colonIdx + 1));
+            obj[k] = v;
+          }
+        }
+        return sanitizeObject(obj);
+      }
+    }
+  }
+  if (/^[+-]?0x[0-9a-fA-F]+$/.test(s)) return parseInt(s, 16);
+  if (/^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(s)) {
+    const n = Number(s);
+    if (Number.isFinite(n)) return n;
+  }
+  return s;
+}
+
+function stripQuotes(s: string): string {
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+function stripYamlComment(line: string): string {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle && line[i - 1] !== '\\') inDouble = !inDouble;
+    else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(line[i - 1]!))) {
+      return line.slice(0, i).trimEnd();
+    }
+  }
+  return line;
+}
+
+function findUnquotedChar(str: string, target: string): number {
+  let inSingle = false;
+  let inDouble = false;
+  let depth = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i]!;
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle && str[i - 1] !== '\\') inDouble = !inDouble;
+    else if (!inSingle && !inDouble) {
+      if (ch === '[' || ch === '{') depth++;
+      else if (ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+      else if (ch === target && depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function splitTopLevel(str: string, sep: string): string[] {
+  const parts: string[] = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+  let depth = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i]!;
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle && str[i - 1] !== '\\') inDouble = !inDouble;
+    else if (!inSingle && !inDouble) {
+      if (ch === '[' || ch === '{') depth++;
+      else if (ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+      else if (ch === sep && depth === 0) {
+        parts.push(current.trim());
+        current = '';
+        continue;
+      }
+    }
+    current += ch;
+  }
+  if (current.trim().length > 0) parts.push(current.trim());
+  return parts;
+}
+
+interface YamlLine {
+  indent: number;
+  text: string;
+  raw: string;
+}
+
+export function parseYaml(input: string): unknown {
+  const rawLines = input.replace(/\r\n/g, '\n').split('\n');
+  const lines: YamlLine[] = [];
+  for (const raw of rawLines) {
+    const cleaned = stripYamlComment(raw);
+    const trimmed = cleaned.trim();
+    if (!trimmed || trimmed === '---' || trimmed === '...') continue;
+    const indent = cleaned.length - cleaned.trimStart().length;
+    lines.push({ indent, text: trimmed, raw });
+  }
+  if (lines.length === 0) return {};
+
+  let idx = 0;
+
+  function parseBlock(minIndent: number): unknown {
+    if (idx >= lines.length) return null;
+    const first = lines[idx]!;
+    if (first.text.startsWith('- ') || first.text === '-') {
+      return parseSequence(first.indent);
+    }
+    if (findUnquotedChar(first.text, ':') !== -1) {
+      return parseMapping(first.indent);
+    }
+    idx++;
+    return parseYamlScalar(first.text);
+  }
+
+  function parseSequence(seqIndent: number): unknown[] {
+    const arr: unknown[] = [];
+    while (idx < lines.length) {
+      const line = lines[idx]!;
+      if (line.indent < seqIndent) break;
+      if (line.indent !== seqIndent || (!line.text.startsWith('- ') && line.text !== '-')) break;
+
+      const rest = line.text === '-' ? '' : line.text.slice(2).trim();
+      idx++;
+      if (!rest) {
+        if (idx < lines.length && lines[idx]!.indent > seqIndent) {
+          arr.push(parseBlock(lines[idx]!.indent));
+        } else {
+          arr.push(null);
+        }
+      } else {
+        const colonIdx = findUnquotedChar(rest, ':');
+        const isInlineMap = colonIdx > 0 && (colonIdx === rest.length - 1 || rest[colonIdx + 1] === ' ');
+        if (isInlineMap && !rest.startsWith('{') && !rest.startsWith('[')) {
+          const itemObj: Record<string, unknown> = Object.create(null);
+          const k = stripQuotes(rest.slice(0, colonIdx).trim());
+          const vRaw = rest.slice(colonIdx + 1).trim();
+          const itemIndent = seqIndent + 2;
+          let firstVal: unknown;
+          if (vRaw) {
+            firstVal = parseYamlScalar(vRaw);
+          } else if (idx < lines.length && lines[idx]!.indent > itemIndent) {
+            firstVal = parseBlock(lines[idx]!.indent);
+          } else {
+            firstVal = null;
+          }
+          if (!isDangerousKey(k)) itemObj[k] = firstVal;
+          // Gather sibling keys belonging to this sequence item's object
+          while (idx < lines.length && lines[idx]!.indent >= itemIndent) {
+            const sub = lines[idx]!;
+            if (sub.indent === seqIndent && sub.text.startsWith('-')) break;
+            const subColon = findUnquotedChar(sub.text, ':');
+            if (subColon === -1) break;
+            const subKey = stripQuotes(sub.text.slice(0, subColon).trim());
+            const subVal = sub.text.slice(subColon + 1).trim();
+            idx++;
+            let parsedSubVal: unknown;
+            if (subVal === '|' || subVal === '>') {
+              parsedSubVal = readMultiline(sub.indent, subVal === '>');
+            } else if (subVal) {
+              parsedSubVal = parseYamlScalar(subVal);
+            } else if (idx < lines.length && lines[idx]!.indent > sub.indent) {
+              parsedSubVal = parseBlock(lines[idx]!.indent);
+            } else {
+              parsedSubVal = null;
+            }
+            if (!isDangerousKey(subKey)) itemObj[subKey] = parsedSubVal;
+          }
+          arr.push(itemObj);
+        } else {
+          arr.push(parseYamlScalar(rest));
+        }
+      }
+    }
+    return arr;
+  }
+
+  function readMultiline(parentIndent: number, folded: boolean): string {
+    const chunks: string[] = [];
+    while (idx < lines.length && lines[idx]!.indent > parentIndent) {
+      chunks.push(lines[idx]!.text);
+      idx++;
+    }
+    return chunks.join(folded ? ' ' : '\n');
+  }
+
+  function parseMapping(mapIndent: number): Record<string, unknown> {
+    const obj: Record<string, unknown> = Object.create(null);
+    while (idx < lines.length) {
+      const line = lines[idx]!;
+      if (line.indent < mapIndent) break;
+      if (line.indent > mapIndent) break;
+      if (line.text.startsWith('- ') || line.text === '-') break;
+      const colonIdx = findUnquotedChar(line.text, ':');
+      if (colonIdx === -1) {
+        throw new Error(`Invalid YAML mapping line: "${line.text}"`);
+      }
+      const key = stripQuotes(line.text.slice(0, colonIdx).trim());
+      const valRaw = line.text.slice(colonIdx + 1).trim();
+      idx++;
+      let parsedVal: unknown;
+      if (valRaw === '|' || valRaw === '>') {
+        parsedVal = readMultiline(mapIndent, valRaw === '>');
+      } else if (valRaw !== '') {
+        parsedVal = parseYamlScalar(valRaw);
+      } else if (idx < lines.length && lines[idx]!.indent > mapIndent) {
+        parsedVal = parseBlock(lines[idx]!.indent);
+      } else if (idx < lines.length && lines[idx]!.indent === mapIndent && lines[idx]!.text.startsWith('-')) {
+        parsedVal = parseSequence(mapIndent);
+      } else {
+        parsedVal = null;
+      }
+      if (!isDangerousKey(key)) {
+        obj[key] = parsedVal;
+      }
+    }
+    return obj;
+  }
+
+  return sanitizeObject(parseBlock(lines[0]!.indent));
+}
+
+function needsYamlQuotes(str: string): boolean {
+  if (str === '') return true;
+  if (/^(true|false|null|~|yes|no|on|off)$/i.test(str)) return true;
+  if (/^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(str)) return true;
+  if (/[:#\[\]{},&*!|>'"%@`\n\r\t]|^\s|\s$|^[-?]/.test(str)) return true;
+  return false;
+}
+
+export function stringifyYaml(value: unknown, indent = 0): string {
+  const pad = ' '.repeat(indent);
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'boolean' || typeof value === 'number') return String(value);
+  if (typeof value === 'string') {
+    if (value.includes('\n')) {
+      const blockPad = ' '.repeat(indent + 2);
+      return `|\n${value
+        .split('\n')
+        .map((l) => `${blockPad}${l}`)
+        .join('\n')}`;
+    }
+    return needsYamlQuotes(value) ? JSON.stringify(value) : value;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]';
+    return value
+      .map((item) => {
+        if (item !== null && typeof item === 'object') {
+          const nested = stringifyYaml(item, indent + 2);
+          if (Array.isArray(item) && item.length === 0) return `${pad}- []`;
+          if (!Array.isArray(item) && Object.keys(item).length === 0) return `${pad}- {}`;
+          const nestedLines = nested.split('\n');
+          return `${pad}- ${nestedLines[0]!.trimStart()}${nestedLines.length > 1 ? '\n' + nestedLines.slice(1).join('\n') : ''}`;
+        }
+        return `${pad}- ${stringifyYaml(item, indent + 2)}`;
+      })
+      .join('\n');
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0) return '{}';
+  return entries
+    .map(([k, v]) => {
+      const safeKey = needsYamlQuotes(k) ? JSON.stringify(k) : k;
+      if (v !== null && typeof v === 'object') {
+        if (Array.isArray(v) && v.length === 0) return `${pad}${safeKey}: []`;
+        if (!Array.isArray(v) && Object.keys(v).length === 0) return `${pad}${safeKey}: {}`;
+        return `${pad}${safeKey}:\n${stringifyYaml(v, indent + 2)}`;
+      }
+      return `${pad}${safeKey}: ${stringifyYaml(v, indent)}`;
+    })
+    .join('\n');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TOML Parser & Serializer
+// ─────────────────────────────────────────────────────────────────────────────
+
+function parseTomlValue(raw: string): unknown {
+  const s = raw.trim();
+  if (s === 'true') return true;
+  if (s === 'false') return false;
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    if (s.startsWith('"')) return JSON.parse(s);
+    return s.slice(1, -1);
+  }
+  if (s.startsWith('[') && s.endsWith(']')) {
+    const inner = s.slice(1, -1).trim();
+    if (!inner) return [];
+    return splitTopLevel(inner, ',').map((part) => parseTomlValue(part));
+  }
+  if (s.startsWith('{') && s.endsWith('}')) {
+    const inner = s.slice(1, -1).trim();
+    const obj: Record<string, unknown> = Object.create(null);
+    if (!inner) return {};
+    for (const pair of splitTopLevel(inner, ',')) {
+      const eq = findUnquotedChar(pair, '=');
+      if (eq > 0) {
+        const k = stripQuotes(pair.slice(0, eq).trim());
+        if (!isDangerousKey(k)) {
+          obj[k] = parseTomlValue(pair.slice(eq + 1));
+        }
+      }
+    }
+    return sanitizeObject(obj);
+  }
+  const numCandidate = s.replace(/_/g, '');
+  if (/^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(numCandidate)) {
+    return Number(numCandidate);
+  }
+  return s;
+}
+
+export function parseToml(input: string): Record<string, unknown> {
+  const root: Record<string, unknown> = Object.create(null);
+  let current: Record<string, unknown> = root;
+  let ignoreCurrentTable = false;
+  const lines = input.replace(/\r\n/g, '\n').split('\n');
+
+  for (const rawLine of lines) {
+    const line = stripYamlComment(rawLine).trim();
+    if (!line) continue;
+
+    if (line.startsWith('[[') && line.endsWith(']]')) {
+      const pathParts = line
+        .slice(2, -2)
+        .split('.')
+        .map((p) => stripQuotes(p.trim()));
+      if (pathParts.some(isDangerousKey)) {
+        ignoreCurrentTable = true;
+        continue;
+      }
+      ignoreCurrentTable = false;
+      let target: Record<string, unknown> = root;
+      for (let i = 0; i < pathParts.length - 1; i++) {
+        const key = pathParts[i]!;
+        if (!target[key] || typeof target[key] !== 'object') target[key] = Object.create(null);
+        const next = target[key];
+        target = Array.isArray(next) ? (next[next.length - 1] as Record<string, unknown>) : (next as Record<string, unknown>);
+      }
+      const last = pathParts[pathParts.length - 1]!;
+      if (!Array.isArray(target[last])) target[last] = [];
+      const newTable: Record<string, unknown> = Object.create(null);
+      (target[last] as unknown[]).push(newTable);
+      current = newTable;
+      continue;
+    }
+
+    if (line.startsWith('[') && line.endsWith(']')) {
+      const pathParts = line
+        .slice(1, -1)
+        .split('.')
+        .map((p) => stripQuotes(p.trim()));
+      if (pathParts.some(isDangerousKey)) {
+        ignoreCurrentTable = true;
+        continue;
+      }
+      ignoreCurrentTable = false;
+      let target: Record<string, unknown> = root;
+      for (const key of pathParts) {
+        if (!target[key] || typeof target[key] !== 'object') target[key] = Object.create(null);
+        const next = target[key];
+        target = Array.isArray(next) ? (next[next.length - 1] as Record<string, unknown>) : (next as Record<string, unknown>);
+      }
+      current = target;
+      continue;
+    }
+
+    if (ignoreCurrentTable) continue;
+
+    const eqIdx = findUnquotedChar(line, '=');
+    if (eqIdx === -1) {
+      throw new Error(`Invalid TOML line: "${line}"`);
+    }
+    const keyPath = line
+      .slice(0, eqIdx)
+      .split('.')
+      .map((p) => stripQuotes(p.trim()));
+    if (keyPath.some(isDangerousKey)) continue;
+    const val = parseTomlValue(line.slice(eqIdx + 1));
+    let target = current;
+    for (let i = 0; i < keyPath.length - 1; i++) {
+      const k = keyPath[i]!;
+      if (!target[k] || typeof target[k] !== 'object') target[k] = Object.create(null);
+      target = target[k] as Record<string, unknown>;
+    }
+    target[keyPath[keyPath.length - 1]!] = val;
+  }
+
+  return sanitizeObject(root);
+}
+
+function formatTomlScalar(v: unknown): string {
+  if (v === null || v === undefined) return '""';
+  if (typeof v === 'boolean' || typeof v === 'number') return String(v);
+  if (typeof v === 'string') return JSON.stringify(v);
+  if (Array.isArray(v)) {
+    return `[${v.map((item) => formatTomlScalar(item)).join(', ')}]`;
+  }
+  const pairs = Object.entries(v as Record<string, unknown>).map(([k, val]) => `${formatTomlKey(k)} = ${formatTomlScalar(val)}`);
+  return `{ ${pairs.join(', ')} }`;
+}
+
+function formatTomlKey(key: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
+}
+
+export function stringifyToml(value: unknown, prefix = ''): string {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('TOML root must be an object/table');
+  }
+  const obj = value as Record<string, unknown>;
+  const scalarLines: string[] = [];
+  const sectionBlocks: string[] = [];
+
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined) continue;
+    const key = formatTomlKey(k);
+    const fullPath = prefix ? `${prefix}.${key}` : key;
+    if (Array.isArray(v) && v.length > 0 && v.every((item) => item && typeof item === 'object' && !Array.isArray(item))) {
+      for (const item of v) {
+        const body = stringifyToml(item, fullPath);
+        sectionBlocks.push(`[[${fullPath}]]\n${body}`);
+      }
+    } else if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+      const body = stringifyToml(v, fullPath);
+      sectionBlocks.push(`[${fullPath}]\n${body}`);
+    } else {
+      scalarLines.push(`${key} = ${formatTomlScalar(v)}`);
+    }
+  }
+
+  const out: string[] = [];
+  if (scalarLines.length > 0) out.push(scalarLines.join('\n'));
+  if (sectionBlocks.length > 0) out.push(sectionBlocks.join('\n\n'));
+  return out.join('\n\n');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CSV Parser & Serializer (RFC 4180)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function parseCsv(input: string, delimiter = ','): Record<string, unknown>[] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  const text = input.replace(/\r\n/g, '\n');
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === delimiter) {
+        row.push(cell);
+        cell = '';
+      } else if (ch === '\n') {
+        row.push(cell);
+        if (row.some((c) => c !== '')) rows.push(row);
+        row = [];
+        cell = '';
+      } else {
+        cell += ch;
+      }
+    }
+  }
+  row.push(cell);
+  if (row.some((c) => c !== '')) rows.push(row);
+  if (rows.length < 2) return [];
+
+  const headers = rows[0]!.map((h) => h.trim());
+  const records: Record<string, unknown>[] = [];
+  for (let r = 1; r < rows.length; r++) {
+    const currentRow = rows[r]!;
+    const obj: Record<string, unknown> = Object.create(null);
+    for (let c = 0; c < headers.length; c++) {
+      const header = headers[c] || `col_${c}`;
+      if (isDangerousKey(header)) continue;
+      const rawVal = currentRow[c] ?? '';
+      if (rawVal === 'true') obj[header] = true;
+      else if (rawVal === 'false') obj[header] = false;
+      else if (rawVal !== '' && /^[+-]?\d+(\.\d+)?$/.test(rawVal)) obj[header] = Number(rawVal);
+      else obj[header] = rawVal;
+    }
+    records.push(sanitizeObject(obj));
+  }
+  return records;
+}
+
+export function stringifyCsv(value: unknown, delimiter = ','): string {
+  const rows = Array.isArray(value) ? value : [value];
+  if (rows.length === 0) return '';
+  const objects: Record<string, unknown>[] = rows.map((r) =>
+    r && typeof r === 'object' && !Array.isArray(r) ? (r as Record<string, unknown>) : { value: r },
+  );
+  const headerSet = new Set<string>();
+  for (const obj of objects) {
+    for (const k of Object.keys(obj)) headerSet.add(k);
+  }
+  const headers = Array.from(headerSet);
+  const escapeCell = (val: unknown): string => {
+    const str = val === null || val === undefined ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
+    if (str.includes(delimiter) || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const lines = [headers.map(escapeCell).join(delimiter)];
+  for (const obj of objects) {
+    lines.push(headers.map((h) => escapeCell(obj[h])).join(delimiter));
+  }
+  return lines.join('\n');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// URL Query String Parser & Serializer
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function parseQueryString(input: string): Record<string, unknown> {
+  const cleaned = input.trim().replace(/^[?#]/, '');
+  const params = new URLSearchParams(cleaned);
+  const out: Record<string, unknown> = Object.create(null);
+  for (const [k, v] of params.entries()) {
+    if (isDangerousKey(k)) continue;
+    if (k in out) {
+      const existing = out[k];
+      out[k] = Array.isArray(existing) ? [...existing, v] : [existing, v];
+    } else {
+      out[k] = v;
+    }
+  }
+  return sanitizeObject(out);
+}
+
+export function stringifyQueryString(value: unknown): string {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Query string serialization requires a flat JSON object');
+  }
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (Array.isArray(v)) {
+      for (const item of v) params.append(k, String(item ?? ''));
+    } else if (v !== undefined && v !== null) {
+      params.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+    }
+  }
+  return params.toString();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// JSON -> TypeScript Interface & JSON Schema Generator
+// ─────────────────────────────────────────────────────────────────────────────
+
+function toPascalCase(name: string): string {
+  const cleaned = name
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .map((w) => (w ? w[0]!.toUpperCase() + w.slice(1) : ''))
+    .join('');
+  return cleaned || 'RootObject';
+}
+
+export function generateTypeScriptInterfaces(value: unknown, rootName = 'Root'): string {
+  const definitions = new Map<string, string>();
+
+  function inferType(val: unknown, nameHint: string): string {
+    if (val === null) return 'null';
+    if (typeof val === 'string') return 'string';
+    if (typeof val === 'number') return 'number';
+    if (typeof val === 'boolean') return 'boolean';
+    if (Array.isArray(val)) {
+      if (val.length === 0) return 'unknown[]';
+      const itemTypes = Array.from(new Set(val.map((item) => inferType(item, `${nameHint}Item`))));
+      return itemTypes.length === 1 ? `${itemTypes[0]}[]` : `(${itemTypes.join(' | ')})[]`;
+    }
+    if (typeof val === 'object') {
+      const ifaceName = toPascalCase(nameHint);
+      const entries = Object.entries(val as Record<string, unknown>);
+      const lines = entries.map(([k, v]) => {
+        const propName = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) ? k : JSON.stringify(k);
+        return `  ${propName}: ${inferType(v, k)};`;
+      });
+      definitions.set(ifaceName, `export interface ${ifaceName} {\n${lines.join('\n')}\n}`);
+      return ifaceName;
+    }
+    return 'unknown';
+  }
+
+  const rootType = inferType(value, rootName);
+  if (definitions.size === 0) {
+    return `export type ${toPascalCase(rootName)} = ${rootType};`;
+  }
+  return Array.from(definitions.values()).reverse().join('\n\n');
+}
+
+export function generateJsonSchema(value: unknown, title = 'GeneratedSchema'): Record<string, unknown> {
+  function inferSchema(val: unknown): Record<string, unknown> {
+    if (val === null) return { type: 'null' };
+    if (typeof val === 'boolean') return { type: 'boolean' };
+    if (typeof val === 'number') return { type: Number.isInteger(val) ? 'integer' : 'number' };
+    if (typeof val === 'string') {
+      const schema: Record<string, unknown> = { type: 'string' };
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) schema.format = 'email';
+      else if (/^https?:\/\/\S+$/.test(val)) schema.format = 'uri';
+      else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(val)) schema.format = 'uuid';
+      else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(val)) schema.format = 'date-time';
+      return schema;
+    }
+    if (Array.isArray(val)) {
+      return {
+        type: 'array',
+        items: val.length > 0 ? inferSchema(val[0]) : {},
+      };
+    }
+    if (typeof val === 'object') {
+      const entries = Object.entries(val as Record<string, unknown>);
+      const properties: Record<string, unknown> = {};
+      const required: string[] = [];
+      for (const [k, v] of entries) {
+        properties[k] = inferSchema(v);
+        if (v !== null && v !== undefined) required.push(k);
+      }
+      return {
+        type: 'object',
+        properties,
+        required,
+        additionalProperties: false,
+      };
+    }
+    return {};
+  }
+
+  return {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    title,
+    ...inferSchema(value),
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Unified Data Converter
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function convertData(
+  input: string,
+  from: Exclude<DataFormat, 'typescript' | 'jsonschema'>,
+  to: DataFormat,
+  options: { indent?: number; sortKeys?: boolean; minify?: boolean } = {},
+): string {
+  let data: unknown;
+  switch (from) {
+    case 'json':
+      data = safeJsonParse(input);
+      break;
+    case 'yaml':
+      data = parseYaml(input);
+      break;
+    case 'toml':
+      data = parseToml(input);
+      break;
+    case 'csv':
+      data = parseCsv(input);
+      break;
+    case 'query':
+      data = parseQueryString(input);
+      break;
+    default:
+      throw new Error(`Unsupported source format: ${String(from)}`);
+  }
+
+  if (options.sortKeys) {
+    data = sortKeysDeep(data);
+  }
+
+  const indent = options.minify ? 0 : (options.indent ?? 2);
+  switch (to) {
+    case 'json':
+      return JSON.stringify(data, null, indent);
+    case 'yaml':
+      return stringifyYaml(data);
+    case 'toml':
+      return stringifyToml(data);
+    case 'csv':
+      return stringifyCsv(data);
+    case 'query':
+      return stringifyQueryString(data);
+    case 'typescript':
+      return generateTypeScriptInterfaces(data);
+    case 'jsonschema':
+      return JSON.stringify(generateJsonSchema(data), null, 2);
+    default:
+      throw new Error(`Unsupported target format: ${String(to)}`);
+  }
+}
+
+function sortKeysDeep(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(sortKeysDeep);
+  if (val && typeof val === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const k of Object.keys(val as Record<string, unknown>).sort()) {
+      sorted[k] = sortKeysDeep((val as Record<string, unknown>)[k]);
+    }
+    return sorted;
+  }
+  return val;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Lightweight JSONPath Evaluator ($.a.b[0], $.items[*].name, $..key)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function queryJsonPath(data: unknown, expression: string): unknown[] {
+  const expr = expression.trim();
+  if (!expr || expr === '$') return [data];
+
+  const normalized = expr.startsWith('$') ? expr.slice(1) : expr;
+  const tokens: Array<{ type: 'prop' | 'wildcard' | 'index' | 'recursive'; value: string }> = [];
+  let i = 0;
+  while (i < normalized.length) {
+    if (normalized.startsWith('..', i)) {
+      i += 2;
+      let name = '';
+      while (i < normalized.length && !'.['.includes(normalized[i]!)) {
+        name += normalized[i]!;
+        i++;
+      }
+      if (name) tokens.push({ type: 'recursive', value: name });
+    } else if (normalized[i] === '.') {
+      i++;
+      if (normalized[i] === '*') {
+        tokens.push({ type: 'wildcard', value: '*' });
+        i++;
+      } else {
+        let name = '';
+        while (i < normalized.length && !'.['.includes(normalized[i]!)) {
+          name += normalized[i]!;
+          i++;
+        }
+        if (name) tokens.push({ type: 'prop', value: name });
+      }
+    } else if (normalized[i] === '[') {
+      const end = normalized.indexOf(']', i);
+      if (end === -1) throw new Error('Unclosed "[" in JSONPath expression');
+      const inner = normalized.slice(i + 1, end).trim();
+      i = end + 1;
+      if (inner === '*') {
+        tokens.push({ type: 'wildcard', value: '*' });
+      } else if (/^-?\d+$/.test(inner)) {
+        tokens.push({ type: 'index', value: inner });
+      } else {
+        tokens.push({ type: 'prop', value: stripQuotes(inner) });
+      }
+    } else {
+      let name = '';
+      while (i < normalized.length && !'.['.includes(normalized[i]!)) {
+        name += normalized[i]!;
+        i++;
+      }
+      if (name) tokens.push({ type: 'prop', value: name });
+    }
+  }
+
+  let results: unknown[] = [data];
+  for (const tok of tokens) {
+    const next: unknown[] = [];
+    for (const item of results) {
+      if (item === null || typeof item !== 'object') continue;
+      if (tok.type === 'prop') {
+        if (
+          !Array.isArray(item) &&
+          !isDangerousKey(tok.value) &&
+          Object.prototype.hasOwnProperty.call(item, tok.value)
+        ) {
+          next.push((item as Record<string, unknown>)[tok.value]);
+        }
+      } else if (tok.type === 'index') {
+        if (Array.isArray(item)) {
+          const idx = Number(tok.value);
+          const resolved = idx < 0 ? item.length + idx : idx;
+          if (resolved >= 0 && resolved < item.length) next.push(item[resolved]);
+        }
+      } else if (tok.type === 'wildcard') {
+        if (Array.isArray(item)) next.push(...item);
+        else next.push(...Object.values(item as Record<string, unknown>));
+      } else if (tok.type === 'recursive') {
+        collectRecursive(item, tok.value, next);
+      }
+    }
+    results = next;
+  }
+  return results;
+}
+
+function collectRecursive(node: unknown, key: string, acc: unknown[]): void {
+  if (!node || typeof node !== 'object' || isDangerousKey(key)) return;
+  if (Array.isArray(node)) {
+    for (const el of node) collectRecursive(el, key, acc);
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(obj, key)) acc.push(obj[key]);
+  for (const val of Object.values(obj)) {
+    collectRecursive(val, key, acc);
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SQL Formatter (Preserves strings/comments, formats major clauses cleanly)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SQL_CLAUSE_BREAKS = [
+  'LEFT OUTER JOIN',
+  'RIGHT OUTER JOIN',
+  'FULL OUTER JOIN',
+  'INNER JOIN',
+  'LEFT JOIN',
+  'RIGHT JOIN',
+  'CROSS JOIN',
+  'ORDER BY',
+  'GROUP BY',
+  'INSERT INTO',
+  'DELETE FROM',
+  'UNION ALL',
+  'SELECT',
+  'FROM',
+  'WHERE',
+  'HAVING',
+  'LIMIT',
+  'OFFSET',
+  'VALUES',
+  'UPDATE',
+  'SET',
+  'JOIN',
+  'UNION',
+  'RETURNING',
+];
+
+const SQL_KEYWORDS = new Set([
+  'SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'NOT', 'IN', 'IS', 'NULL', 'AS', 'ON',
+  'JOIN', 'INNER', 'LEFT', 'RIGHT', 'FULL', 'OUTER', 'CROSS', 'GROUP', 'BY',
+  'ORDER', 'ASC', 'DESC', 'HAVING', 'LIMIT', 'OFFSET', 'DISTINCT', 'UNION',
+  'ALL', 'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'CREATE',
+  'TABLE', 'INDEX', 'DROP', 'ALTER', 'ADD', 'PRIMARY', 'KEY', 'FOREIGN',
+  'REFERENCES', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'COUNT', 'SUM', 'AVG',
+  'MIN', 'MAX', 'COALESCE', 'LIKE', 'ILIKE', 'BETWEEN', 'EXISTS', 'RETURNING',
+  'WITH', 'TRUE', 'FALSE',
+]);
+
+export function formatSql(sql: string): string {
+  // Mask single-quoted and double-quoted literals so formatting never mutates data
+  const placeholders: string[] = [];
+  const masked = sql.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"/g, (match) => {
+    const id = `__SQL_STR_${placeholders.length}__`;
+    placeholders.push(match);
+    return id;
+  });
+
+  let normalized = masked.replace(/\s+/g, ' ').trim();
+  // Uppercase SQL keywords
+  normalized = normalized.replace(/\b[A-Za-z_]+\b/g, (word) => {
+    const up = word.toUpperCase();
+    return SQL_KEYWORDS.has(up) ? up : word;
+  });
+
+  for (const clause of SQL_CLAUSE_BREAKS) {
+    const re = new RegExp(`\\s+${clause.replace(/\s+/g, '\\s+')}\\b`, 'g');
+    normalized = normalized.replace(re, `\n${clause}`);
+  }
+  normalized = normalized
+    .replace(/\s+(AND|OR)\b/g, '\n  $1')
+    .replace(/,\s*/g, ',\n  ');
+
+  // Restore literals
+  return normalized.replace(/__SQL_STR_(\d+)__/g, (_, i: string) => placeholders[Number(i)] ?? '');
+}

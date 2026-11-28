@@ -1,0 +1,376 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { convertData, formatSql, type DataFormat } from './core/converters.js';
+import { describeCron, getNextCronRuns, parseTimestamp } from './core/cron.js';
+import {
+  decryptAesGcm,
+  encryptAesGcm,
+  generateApiKey,
+  generateNanoId,
+  generatePassword,
+  generateUlid,
+  generateUuidV4,
+  generateUuidV7,
+  hashText,
+  hmacText,
+  type HashAlgorithm,
+} from './core/crypto.js';
+import { generateCodeSnippets, parseCurlCommand } from './core/curl.js';
+import { diffJsonSemantic, diffText } from './core/diff.js';
+import { decodeText, encodeText, type EncodingCodec } from './core/encoding.js';
+import { decodeJwt, signJwt, verifyJwt, type JwtAlgorithm } from './core/jwt.js';
+import { calculateCidr, checkColorContrast, parseChmod } from './core/network.js';
+import { runPipeline, type PipelineOpId, type PipelineStep } from './core/pipeline.js';
+import { testRegex } from './core/regex.js';
+import { safeJsonParse } from './core/security.js';
+import { createDevAnvilServer } from './server/app.js';
+
+const VERSION = '1.0.0';
+const USE_COLOR = !process.env.NO_COLOR && process.stdout.isTTY;
+const c = {
+  bold: (s: string) => (USE_COLOR ? `\x1b[1m${s}\x1b[0m` : s),
+  amber: (s: string) => (USE_COLOR ? `\x1b[33m${s}\x1b[0m` : s),
+  cyan: (s: string) => (USE_COLOR ? `\x1b[36m${s}\x1b[0m` : s),
+  green: (s: string) => (USE_COLOR ? `\x1b[32m${s}\x1b[0m` : s),
+  red: (s: string) => (USE_COLOR ? `\x1b[31m${s}\x1b[0m` : s),
+  dim: (s: string) => (USE_COLOR ? `\x1b[2m${s}\x1b[0m` : s),
+};
+
+interface ParsedArgs {
+  positionals: string[];
+  flags: Record<string, string | boolean>;
+}
+
+function parseArgs(argv: string[]): ParsedArgs {
+  const positionals: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i]!;
+    if (token === '--') {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (token.startsWith('--')) {
+      const eq = token.indexOf('=');
+      if (eq !== -1) {
+        flags[token.slice(2, eq)] = token.slice(eq + 1);
+      } else {
+        const key = token.slice(2);
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith('-')) {
+          flags[key] = next;
+          i++;
+        } else {
+          flags[key] = true;
+        }
+      }
+    } else if (token.startsWith('-') && token.length === 2) {
+      const key = token.slice(1);
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith('-')) {
+        flags[key] = next;
+        i++;
+      } else {
+        flags[key] = true;
+      }
+    } else {
+      positionals.push(token);
+    }
+  }
+  return { positionals, flags };
+}
+
+async function readStdinIfPiped(): Promise<string> {
+  if (process.stdin.isTTY) return '';
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function printHelp(): void {
+  console.log(`
+${c.bold(c.amber('DevAnvil'))} ${c.dim(`v${VERSION}`)} — Local-first, zero-dependency developer workbench & CLI
+
+${c.bold('USAGE')}
+  devanvil [command] [options]
+
+${c.bold('COMMANDS')}
+  ${c.cyan('serve')}                         Launch Local Dev Studio Web App, Mock & Webhook Server
+    --port, -p <port>           Port to listen on (default: 4321)
+    --host, -H <host>           Bind host (default: 127.0.0.1; use 0.0.0.0 for Docker/LAN)
+    --allow-private-proxy       Allow API Studio proxy to target localhost/private IPs
+    --deny-iframe               Send X-Frame-Options: DENY & frame-ancestors 'none'
+
+  ${c.cyan('jwt')} <decode|sign|verify>      Inspect, audit, sign, or verify JWT tokens
+  ${c.cyan('convert')} --from <f> --to <t>   Convert JSON/YAML/TOML/CSV/Query -> JSON/YAML/TOML/CSV/TS/Schema
+  ${c.cyan('hash')} <algo> [text]            Compute SHA-256/512/BLAKE2b/HMAC (--secret <key>)
+  ${c.cyan('aes')} <encrypt|decrypt>         Authenticated AES-256-GCM encryption (--key <passphrase>)
+  ${c.cyan('encode')} <codec> [text]         Encode (base64, base64url, hex, url, html, gzip-base64, ...)
+  ${c.cyan('decode')} <codec> [text]         Decode using any supported codec
+  ${c.cyan('id')} [uuidv7|uuidv4|ulid|nanoid|apikey] [--count N]
+  ${c.cyan('password')} [--length 24] [--count 1] [--no-symbols]
+  ${c.cyan('cron')} "<expr>" [--next 5]      Describe cron expression & compute upcoming UTC runs
+  ${c.cyan('time')} [now|epoch|iso]          Inspect/convert timestamps across formats
+  ${c.cyan('cidr')} <ip/prefix>              IPv4 CIDR subnet & binary calculator
+  ${c.cyan('chmod')} <755|rwxr-xr-x>         Linux permission converter
+  ${c.cyan('contrast')} <fgHex> <bgHex>      WCAG 2.1 AA/AAA color contrast checker
+  ${c.cyan('diff')} <fileA> <fileB> [--json] Line diff or semantic JSON structural diff
+  ${c.cyan('regex')} <pattern> <text>        Safe timeout-guarded regex test + ReDoS analysis
+  ${c.cyan('sql')} [query]                   Format SQL query
+  ${c.cyan('curl')} "<curl cmd>"             Parse cURL & generate Fetch/Python/Go snippets
+  ${c.cyan('pipe')} <op1,op2,...> [input]    Run a composable transformation pipeline
+
+${c.bold('EXAMPLES')}
+  devanvil serve --port 4321
+  devanvil id uuidv7 --count 3
+  echo '{"name":"anvil","stars":70000}' | devanvil convert --from json --to yaml
+  devanvil cron "*/15 9-17 * * 1-5" --next 5
+  devanvil cidr 10.24.0.0/20
+`);
+}
+
+async function main(): Promise<void> {
+  const { positionals, flags } = parseArgs(process.argv.slice(2));
+  const cmd = positionals[0];
+
+  if (flags.version || flags.v || cmd === 'version') {
+    console.log(`devanvil v${VERSION}`);
+    return;
+  }
+
+  if (flags.help || flags.h || cmd === 'help') {
+    printHelp();
+    return;
+  }
+
+  // Default command when run with no subcommand: launch the Local Dev Studio
+  if (!cmd || cmd === 'serve') {
+    const port = Number(flags.port ?? flags.p ?? process.env.PORT ?? 4321);
+    const host = String(flags.host ?? flags.H ?? process.env.HOST ?? '127.0.0.1');
+    const allowPrivateProxy = Boolean(flags['allow-private-proxy'] || process.env.DEVANVIL_ALLOW_PRIVATE_PROXY === '1');
+    const denyIframe = Boolean(flags['deny-iframe']);
+
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`Invalid port: ${port}`);
+    }
+
+    const app = createDevAnvilServer({ host, port, allowPrivateProxy, denyIframe });
+    const info = await app.start();
+
+    console.log('');
+    console.log(`  ${c.bold(c.amber('DevAnvil'))} ${c.dim(`v${VERSION}`)} ${c.green('ready')}`);
+    console.log(`  ${c.bold('Studio UI:')}     ${c.cyan(info.url)}`);
+    console.log(`  ${c.bold('Mock Server:')}   ${c.cyan(`${info.url}/mock/<path>`)}`);
+    console.log(`  ${c.bold('Webhook Hook:')}  ${c.cyan(`${info.url}/hook/<channel>`)}`);
+    console.log(`  ${c.bold('Bind Host:')}     ${info.host}`);
+    console.log(
+      `  ${c.bold('SSRF Guard:')}    ${allowPrivateProxy ? c.amber('PERMISSIVE (--allow-private-proxy)') : c.green('STRICT (private IPs blocked)')}`,
+    );
+    console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies')}`);
+    console.log('');
+
+    const shutdown = () => {
+      void app.stop().then(() => process.exit(0));
+    };
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+    return;
+  }
+
+  if (cmd === 'jwt') {
+    const sub = positionals[1];
+    const stdin = await readStdinIfPiped();
+    if (sub === 'decode') {
+      const token = positionals[2] ?? stdin.trim();
+      console.log(JSON.stringify(decodeJwt(token), null, 2));
+      return;
+    }
+    if (sub === 'sign') {
+      const payloadRaw = positionals[2] ?? stdin.trim() ?? '{}';
+      const secret = String(flags.secret ?? flags.s ?? '');
+      const alg = String(flags.alg ?? 'HS256') as JwtAlgorithm;
+      const exp = flags.exp ? Number(flags.exp) : undefined;
+      const payload = safeJsonParse<Record<string, unknown>>(payloadRaw);
+      console.log(signJwt(payload, secret, { alg, expiresInSeconds: exp }));
+      return;
+    }
+    if (sub === 'verify') {
+      const token = positionals[2] ?? stdin.trim();
+      const secret = String(flags.secret ?? flags.s ?? '');
+      const res = verifyJwt(token, secret);
+      console.log(JSON.stringify(res, null, 2));
+      if (!res.valid) process.exitCode = 1;
+      return;
+    }
+    throw new Error('Usage: devanvil jwt <decode|sign|verify> ...');
+  }
+
+  if (cmd === 'convert') {
+    const from = String(flags.from ?? flags.f ?? 'json') as Exclude<DataFormat, 'typescript' | 'jsonschema'>;
+    const to = String(flags.to ?? flags.t ?? 'yaml') as DataFormat;
+    const input = flags.file ? readFileSync(String(flags.file), 'utf8') : (positionals[1] ?? (await readStdinIfPiped()));
+    console.log(
+      convertData(input, from, to, {
+        minify: Boolean(flags.minify),
+        sortKeys: Boolean(flags['sort-keys']),
+      }),
+    );
+    return;
+  }
+
+  if (cmd === 'hash') {
+    const algo = (positionals[1] ?? 'sha256') as HashAlgorithm;
+    const input = positionals[2] ?? (await readStdinIfPiped());
+    const secret = flags.secret ? String(flags.secret) : undefined;
+    const res = secret ? hmacText(input, secret, algo) : hashText(input, algo);
+    console.log(flags.json ? JSON.stringify(res, null, 2) : res.hex);
+    return;
+  }
+
+  if (cmd === 'aes') {
+    const mode = positionals[1];
+    const key = String(flags.key ?? flags.k ?? '');
+    const input = positionals[2] ?? (await readStdinIfPiped()).trim();
+    if (mode === 'encrypt') console.log(encryptAesGcm(input, key));
+    else if (mode === 'decrypt') console.log(decryptAesGcm(input, key));
+    else throw new Error('Usage: devanvil aes <encrypt|decrypt> <text> --key <passphrase>');
+    return;
+  }
+
+  if (cmd === 'encode' || cmd === 'decode') {
+    const codec = (positionals[1] ?? 'base64') as EncodingCodec;
+    const input = positionals[2] ?? (await readStdinIfPiped());
+    console.log(cmd === 'encode' ? encodeText(input, codec) : decodeText(input, codec));
+    return;
+  }
+
+  if (cmd === 'id' || cmd === 'uuid') {
+    const kind = positionals[1] ?? (flags.v4 ? 'uuidv4' : 'uuidv7');
+    const count = Math.min(Math.max(Number(flags.count ?? flags.n ?? 1), 1), 100);
+    for (let i = 0; i < count; i++) {
+      if (kind === 'uuidv4' || kind === 'v4') console.log(generateUuidV4());
+      else if (kind === 'ulid') console.log(generateUlid());
+      else if (kind === 'nanoid') console.log(generateNanoId(Number(flags.size ?? 21)));
+      else if (kind === 'apikey') console.log(generateApiKey(String(flags.prefix ?? 'da_live')));
+      else console.log(generateUuidV7());
+    }
+    return;
+  }
+
+  if (cmd === 'password') {
+    const count = Math.min(Math.max(Number(flags.count ?? flags.n ?? 1), 1), 20);
+    const length = Number(flags.length ?? flags.l ?? 20);
+    for (let i = 0; i < count; i++) {
+      const res = generatePassword({
+        length,
+        symbols: !flags['no-symbols'],
+        excludeAmbiguous: Boolean(flags['no-ambiguous']),
+      });
+      console.log(flags.json ? JSON.stringify(res) : res.password);
+    }
+    return;
+  }
+
+  if (cmd === 'cron') {
+    const expr = positionals[1] ?? '*/15 * * * *';
+    const next = Number(flags.next ?? flags.n ?? 5);
+    const res = getNextCronRuns(expr, next);
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(`${c.bold('Expression:')}  ${res.expression}`);
+      console.log(`${c.bold('Schedule:')}    ${describeCron(expr)}`);
+      console.log(`${c.bold('Next runs (UTC):')}`);
+      for (const run of res.nextRuns) console.log(`  - ${run}`);
+    }
+    return;
+  }
+
+  if (cmd === 'time' || cmd === 'timestamp') {
+    const input = positionals[1] ?? 'now';
+    console.log(JSON.stringify(parseTimestamp(input), null, 2));
+    return;
+  }
+
+  if (cmd === 'cidr') {
+    const input = positionals[1] ?? '192.168.1.0/24';
+    console.log(JSON.stringify(calculateCidr(input), null, 2));
+    return;
+  }
+
+  if (cmd === 'chmod') {
+    const input = positionals[1] ?? '755';
+    console.log(JSON.stringify(parseChmod(input), null, 2));
+    return;
+  }
+
+  if (cmd === 'contrast') {
+    const fg = positionals[1] ?? '#FFFFFF';
+    const bg = positionals[2] ?? '#0F172A';
+    console.log(JSON.stringify(checkColorContrast(fg, bg), null, 2));
+    return;
+  }
+
+  if (cmd === 'diff') {
+    const fileA = positionals[1];
+    const fileB = positionals[2];
+    if (!fileA || !fileB) throw new Error('Usage: devanvil diff <fileA> <fileB> [--json]');
+    const left = readFileSync(fileA, 'utf8');
+    const right = readFileSync(fileB, 'utf8');
+    if (flags.json) {
+      console.log(JSON.stringify(diffJsonSemantic(left, right), null, 2));
+    } else {
+      const res = diffText(left, right);
+      console.log(res.unified);
+    }
+    return;
+  }
+
+  if (cmd === 'regex') {
+    const pattern = positionals[1] ?? '';
+    const text = positionals[2] ?? (await readStdinIfPiped());
+    const regexFlags = String(flags.flags ?? 'g');
+    console.log(JSON.stringify(testRegex(pattern, regexFlags, text), null, 2));
+    return;
+  }
+
+  if (cmd === 'sql') {
+    const input = positionals[1] ?? (await readStdinIfPiped());
+    console.log(formatSql(input));
+    return;
+  }
+
+  if (cmd === 'curl') {
+    const raw = positionals[1] ?? (await readStdinIfPiped());
+    const parsed = parseCurlCommand(raw);
+    const snippets = generateCodeSnippets(parsed);
+    console.log(JSON.stringify({ parsed, snippets }, null, 2));
+    return;
+  }
+
+  if (cmd === 'pipe') {
+    const opsRaw = positionals[1] ?? '';
+    const input = positionals[2] ?? (await readStdinIfPiped());
+    const steps: PipelineStep[] = opsRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((op) => ({ op: op as PipelineOpId }));
+    const res = runPipeline(input, steps);
+    if (!res.succeeded) {
+      const failed = res.steps.find((s) => s.error);
+      throw new Error(`Pipeline failed at step #${(failed?.index ?? 0) + 1} (${failed?.op}): ${failed?.error}`);
+    }
+    console.log(flags.trace ? JSON.stringify(res, null, 2) : res.output);
+    return;
+  }
+
+  throw new Error(`Unknown command "${cmd}". Run "devanvil --help" to see available commands.`);
+}
+
+main().catch((err: Error) => {
+  console.error(`${c.red('Error:')} ${err.message}`);
+  process.exit(1);
+});

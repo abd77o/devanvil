@@ -1,0 +1,70 @@
+{
+  "name": "devanvil",
+  "version": "1.0.0",
+  "description": "Local-first, zero-dependency, offline developer workbench & CLI: CORS-free API Studio, Live Mock & Webhook Server, JWT Sign/Verify, Visual Regex & ReDoS Lab, Data Converters & Semantic Diff, Crypto/UUIDv7, Cron Studio, and Composable Pipelines.",
+  "keywords": [
+    "developer-tools",
+    "dev-tools",
+    "local-first",
+    "offline",
+    "zero-dependency",
+    "api-client",
+    "mock-server",
+    "webhook-inspector",
+    "jwt",
+    "regex",
+    "redos",
+    "json-yaml-toml",
+    "diff",
+    "crypto",
+    "cron",
+    "cli",
+    "privacy",
+    "self-hosted"
+  ],
+  "homepage": "https://github.com/abd77o/devanvil#readme",
+  "bugs": {
+    "url": "https://github.com/abd77o/devanvil/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abd77o/devanvil.git"
+  },
+  "license": "MIT",
+  "author": "abd77o",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "devanvil": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/postbuild.mjs",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test --test-reporter=spec dist-test/tests/*.test.js",
+    "start": "node dist/cli.js serve",
+    "dev": "npm run build && node dist/cli.js serve --port 4321",
+    "clean": "node -e \"import('node:fs').then(fs=>{fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('dist-test',{recursive:true,force:true});})\"",
+    "prepublishOnly": "npm test"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "^5.7.2"
+  }
+}

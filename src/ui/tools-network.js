@@ -1,0 +1,511 @@
+(function () {
+  'use strict';
+  const { h, api, toast, copyText, registerTool } = window.DevAnvil;
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 1. CORS-Free API Studio
+  // ───────────────────────────────────────────────────────────────────────────
+  registerTool({
+    id: 'api-studio',
+    group: 'Network & API',
+    name: 'API Studio',
+    icon: '⚡',
+    subtitle: 'CORS-free HTTP client with timings, cURL import & multi-language codegen',
+    keywords: ['http', 'rest', 'postman', 'curl', 'fetch', 'request', 'proxy', 'api'],
+    render(root) {
+      let method = 'GET';
+      let respTab = 'body';
+      let codeLang = 'curl';
+      let lastResponse = null;
+      let lastSnippets = null;
+
+      const methodSel = h(
+        'select',
+        { style: { width: '115px', flexShrink: '0', fontFamily: 'var(--font-mono)', fontWeight: '700' }, onChange: (e) => { method = e.target.value; } },
+        ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => h('option', { value: m }, m)),
+      );
+      const urlInput = h('input', {
+        type: 'url',
+        value: 'https://httpbin.org/json',
+        placeholder: 'https://api.example.com/v1/resource',
+        class: 'mono',
+        style: { flex: '1' },
+      });
+      const sendBtn = h('button', { type: 'button', class: 'btn btn-primary', onClick: sendRequest }, 'Send Request');
+
+      const headersArea = h('textarea', {
+        rows: 5,
+        value: 'Accept: application/json\nUser-Agent: DevAnvil/1.0',
+        placeholder: 'Header-Name: value (one per line)',
+      });
+      const bodyArea = h('textarea', {
+        rows: 6,
+        value: '{\n  "tool": "DevAnvil",\n  "offline": true\n}',
+        placeholder: 'Request body (JSON, text, form data)…',
+      });
+      const curlImportInput = h('input', {
+        type: 'text',
+        class: 'mono',
+        placeholder: 'Paste a curl command to import… e.g. curl -X POST https://httpbin.org/post -H "Content-Type: application/json" -d \'{"ok":1}\'',
+      });
+
+      const statusMeta = h('div', { class: 'row' });
+      const responseContent = h('pre', { class: 'code-box' }, 'Send a request to inspect status, headers, response body & timings.');
+      const codeOutput = h('pre', { class: 'code-box' }, '');
+
+      function parseHeadersText(text) {
+        const out = {};
+        for (const line of text.split('\n')) {
+          const idx = line.indexOf(':');
+          if (idx > 0) out[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+        }
+        return out;
+      }
+
+      async function refreshCodegen() {
+        try {
+          lastSnippets = await api('/api/curl/generate', {
+            body: { method, url: urlInput.value, headers: parseHeadersText(headersArea.value), body: bodyArea.value },
+          });
+          codeOutput.textContent = lastSnippets[codeLang] || '';
+        } catch (err) {
+          codeOutput.textContent = `Error: ${err.message}`;
+        }
+      }
+
+      function renderResponseView() {
+        if (!lastResponse) return;
+        statusMeta.textContent = '';
+        const ok = lastResponse.status >= 200 && lastResponse.status < 300;
+        const warn = lastResponse.status >= 300 && lastResponse.status < 400;
+        statusMeta.appendChild(
+          h('span', { class: `badge ${ok ? 'badge-ok' : warn ? 'badge-warn' : 'badge-err'}` }, `${lastResponse.status} ${lastResponse.statusText}`),
+        );
+        statusMeta.appendChild(h('span', { class: 'badge badge-subtle' }, `Total ${lastResponse.timings.totalMs}ms`));
+        statusMeta.appendChild(h('span', { class: 'badge badge-subtle' }, `TTFB ${lastResponse.timings.ttfbMs}ms`));
+        statusMeta.appendChild(h('span', { class: 'badge badge-subtle' }, `${lastResponse.sizeBytes.toLocaleString()} B`));
+        if (lastResponse.redirects > 0) {
+          statusMeta.appendChild(h('span', { class: 'badge badge-info' }, `${lastResponse.redirects} redirect(s)`));
+        }
+
+        if (respTab === 'headers') {
+          responseContent.textContent = Object.entries(lastResponse.headers)
+            .map(([k, v]) => `${k}: ${v}`)
+            .join('\n');
+        } else if (respTab === 'timings') {
+          responseContent.textContent = JSON.stringify(
+            { finalUrl: lastResponse.finalUrl, contentType: lastResponse.contentType, sizeBytes: lastResponse.sizeBytes, timings: lastResponse.timings },
+            null,
+            2,
+          );
+        } else {
+          try {
+            const parsed = JSON.parse(lastResponse.body);
+            responseContent.textContent = JSON.stringify(parsed, null, 2);
+          } catch {
+            responseContent.textContent = lastResponse.body || '(empty response body)';
+          }
+        }
+      }
+
+      async function sendRequest() {
+        sendBtn.disabled = true;
+        sendBtn.textContent = 'Sending…';
+        try {
+          lastResponse = await api('/api/proxy', {
+            body: {
+              method,
+              url: urlInput.value.trim(),
+              headers: parseHeadersText(headersArea.value),
+              body: bodyArea.value,
+            },
+          });
+          renderResponseView();
+          await refreshCodegen();
+          toast(`Received HTTP ${lastResponse.status} in ${lastResponse.timings.totalMs}ms`, 'ok');
+        } catch (err) {
+          statusMeta.textContent = '';
+          statusMeta.appendChild(h('span', { class: 'badge badge-err' }, 'Request Blocked / Failed'));
+          responseContent.textContent = err.message;
+          toast(err.message, 'err');
+        } finally {
+          sendBtn.disabled = false;
+          sendBtn.textContent = 'Send Request';
+        }
+      }
+
+      async function importCurl() {
+        if (!curlImportInput.value.trim()) return;
+        try {
+          const parsed = await api('/api/curl/parse', { body: { command: curlImportInput.value } });
+          method = parsed.method;
+          methodSel.value = parsed.method;
+          urlInput.value = parsed.url;
+          headersArea.value = Object.entries(parsed.headers || {})
+            .map(([k, v]) => `${k}: ${v}`)
+            .join('\n');
+          bodyArea.value = parsed.body || '';
+          await refreshCodegen();
+          toast('Imported cURL request', 'ok');
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      }
+
+      const respTabs = h('div', { class: 'tabs' });
+      ['body', 'headers', 'timings'].forEach((t) => {
+        const btn = h(
+          'button',
+          {
+            type: 'button',
+            class: `tab-btn ${respTab === t ? 'active' : ''}`,
+            onClick: () => {
+              respTab = t;
+              Array.from(respTabs.children).forEach((el) => el.classList.remove('active'));
+              btn.classList.add('active');
+              renderResponseView();
+            },
+          },
+          t.toUpperCase(),
+        );
+        respTabs.appendChild(btn);
+      });
+
+      const langTabs = h('div', { class: 'tabs' });
+      [
+        ['curl', 'cURL'],
+        ['fetch', 'JS Fetch'],
+        ['python', 'Python'],
+        ['go', 'Go'],
+      ].forEach(([id, label]) => {
+        const btn = h(
+          'button',
+          {
+            type: 'button',
+            class: `tab-btn ${codeLang === id ? 'active' : ''}`,
+            onClick: () => {
+              codeLang = id;
+              Array.from(langTabs.children).forEach((el) => el.classList.remove('active'));
+              btn.classList.add('active');
+              if (lastSnippets) codeOutput.textContent = lastSnippets[codeLang] || '';
+              else void refreshCodegen();
+            },
+          },
+          label,
+        );
+        langTabs.appendChild(btn);
+      });
+
+      const layout = h(
+        'div',
+        { class: 'stack' },
+        h(
+          'div',
+          { class: 'card' },
+          h('div', { class: 'row' }, methodSel, urlInput, sendBtn),
+          h(
+            'div',
+            { class: 'row' },
+            curlImportInput,
+            h('button', { type: 'button', class: 'btn btn-sm', onClick: importCurl }, 'Import cURL'),
+            h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: refreshCodegen }, 'Generate Code'),
+          ),
+        ),
+        h(
+          'div',
+          { class: 'grid-2' },
+          h(
+            'div',
+            { class: 'card' },
+            h('h2', { class: 'card-title' }, 'Request Headers & Body'),
+            h('div', {}, h('label', { class: 'field-label' }, 'Headers (Key: Value per line)'), headersArea),
+            h('div', {}, h('label', { class: 'field-label' }, 'Payload Body'), bodyArea),
+          ),
+          h(
+            'div',
+            { class: 'card' },
+            h(
+              'div',
+              { class: 'row-between' },
+              h('h2', { class: 'card-title' }, 'Response'),
+              h('div', { class: 'row' }, respTabs, h('button', { type: 'button', class: 'btn btn-ghost btn-xs', onClick: () => copyText(responseContent.textContent) }, 'Copy')),
+            ),
+            statusMeta,
+            responseContent,
+          ),
+        ),
+        h(
+          'div',
+          { class: 'card' },
+          h(
+            'div',
+            { class: 'row-between' },
+            h('h2', { class: 'card-title' }, 'Code Snippet Generator'),
+            h('div', { class: 'row' }, langTabs, h('button', { type: 'button', class: 'btn btn-ghost btn-xs', onClick: () => copyText(codeOutput.textContent) }, 'Copy Snippet')),
+          ),
+          codeOutput,
+        ),
+      );
+
+      root.appendChild(layout);
+      void refreshCodegen();
+    },
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 2. Live Mock API Server & Real-Time SSE Webhook Catcher
+  // ───────────────────────────────────────────────────────────────────────────
+  registerTool({
+    id: 'mock-webhook',
+    group: 'Network & API',
+    name: 'Mock & Webhooks',
+    icon: '🛰',
+    subtitle: 'Instant dynamic Mock API endpoints (/mock/*) + live SSE Webhook Catcher (/hook/*)',
+    keywords: ['mock', 'server', 'webhook', 'sse', 'stub', 'endpoint', 'ngrok'],
+    render(root) {
+      let sseSource = null;
+      let activeChannel = 'default';
+
+      // --- Mock API Builder ---
+      const mockMethod = h(
+        'select',
+        { style: { width: '105px' } },
+        ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'ANY'].map((m) => h('option', { value: m }, m)),
+      );
+      const mockPath = h('input', { type: 'text', class: 'mono', value: '/orders/:id', placeholder: '/users/:id' });
+      const mockStatus = h('input', { type: 'number', value: '200', min: '100', max: '599', style: { width: '90px' } });
+      const mockDelay = h('input', { type: 'number', value: '0', min: '0', max: '5000', style: { width: '100px' }, title: 'Simulated latency ms' });
+      const mockBody = h('textarea', {
+        rows: 5,
+        value: '{\n  "orderId": "{{param.id}}",\n  "status": "shipped",\n  "generatedAt": "{{timestamp}}",\n  "traceId": "{{uuid}}"\n}',
+      });
+      const mockList = h('div', { class: 'stack' });
+      const mockPreview = h('pre', { class: 'code-box' }, 'Click "Test" on any mock route to call it live.');
+
+      async function loadMocks() {
+        try {
+          const { routes } = await api('/api/mocks');
+          mockList.textContent = '';
+          if (!routes.length) {
+            mockList.appendChild(h('div', { style: { color: 'var(--text-dim)' } }, 'No mock routes yet. Add one above.'));
+            return;
+          }
+          for (const r of routes) {
+            const samplePath = `/mock${r.path.replace(/:([a-zA-Z0-9_]+)/g, '42')}`;
+            const item = h(
+              'div',
+              { class: 'list-item' },
+              h(
+                'div',
+                { class: 'row-between' },
+                h(
+                  'div',
+                  { class: 'row' },
+                  h('span', { class: 'badge badge-info' }, r.method),
+                  h('span', { class: 'mono', style: { fontWeight: '600' } }, `/mock${r.path}`),
+                  h('span', { class: `badge ${r.status < 300 ? 'badge-ok' : r.status < 400 ? 'badge-warn' : 'badge-err'}` }, String(r.status)),
+                  h('span', { class: 'badge badge-subtle' }, `${r.hits} hits`),
+                ),
+                h(
+                  'div',
+                  { class: 'row' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'btn btn-xs',
+                      onClick: async () => {
+                        const testMethod = r.method === 'ANY' ? 'GET' : r.method;
+                        const resp = await fetch(samplePath, {
+                          method: testMethod,
+                          headers: testMethod !== 'GET' && testMethod !== 'HEAD' ? { 'Content-Type': 'application/json' } : {},
+                          body: testMethod !== 'GET' && testMethod !== 'HEAD' ? '{"sample":true}' : undefined,
+                        });
+                        const txt = await resp.text();
+                        mockPreview.textContent = `${testMethod} ${samplePath} -> HTTP ${resp.status}\n\n${txt}`;
+                        await loadMocks();
+                      },
+                    },
+                    'Test Live',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'btn btn-ghost btn-xs',
+                      onClick: () => copyText(`${window.location.origin}${samplePath}`, 'Copied mock URL'),
+                    },
+                    'Copy URL',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'btn btn-danger btn-xs',
+                      onClick: async () => {
+                        await api(`/api/mocks/${r.id}`, { method: 'DELETE' });
+                        toast('Mock route removed', 'ok');
+                        await loadMocks();
+                      },
+                    },
+                    'Delete',
+                  ),
+                ),
+              ),
+            );
+            mockList.appendChild(item);
+          }
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      }
+
+      async function createMock() {
+        try {
+          await api('/api/mocks', {
+            body: {
+              method: mockMethod.value,
+              path: mockPath.value,
+              status: Number(mockStatus.value),
+              delayMs: Number(mockDelay.value),
+              body: mockBody.value,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          });
+          toast('Mock route registered live', 'ok');
+          await loadMocks();
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      }
+
+      // --- Live SSE Webhook Catcher ---
+      const channelInput = h('input', { type: 'text', class: 'mono', value: activeChannel, style: { width: '160px' } });
+      const hookUrlBox = h('code', { class: 'mono', style: { color: 'var(--accent)', fontSize: '12px' } });
+      const sseBadge = h('span', { class: 'badge badge-subtle' }, 'Connecting…');
+      const webhookFeed = h('div', { class: 'stack' });
+      const webhookDetail = h('pre', { class: 'code-box' }, 'Trigger a webhook or click "Send Test Webhook" to inspect live payloads.');
+
+      function updateHookUrl() {
+        hookUrlBox.textContent = `${window.location.origin}/hook/${activeChannel}`;
+      }
+
+      function renderWebhookEvents(events) {
+        webhookFeed.textContent = '';
+        if (!events.length) {
+          webhookFeed.appendChild(h('div', { style: { color: 'var(--text-dim)', fontSize: '12.5px' } }, 'Listening for incoming HTTP requests on this channel…'));
+          return;
+        }
+        for (const ev of events) {
+          const row = h(
+            'div',
+            { class: 'list-item', style: { cursor: 'pointer' }, onClick: () => {
+              webhookDetail.textContent = JSON.stringify(ev, null, 2);
+            } },
+            h(
+              'div',
+              { class: 'row-between' },
+              h('div', { class: 'row' }, h('span', { class: 'badge badge-ok' }, ev.method), h('span', { class: 'mono' }, ev.path), h('span', { class: 'badge badge-subtle' }, `${ev.sizeBytes} B`)),
+              h('span', { class: 'mono', style: { fontSize: '11px', color: 'var(--text-dim)' } }, ev.receivedAt.slice(11, 23) + 'Z'),
+            ),
+          );
+          webhookFeed.appendChild(row);
+        }
+        webhookDetail.textContent = JSON.stringify(events[0], null, 2);
+      }
+
+      async function connectChannel(ch) {
+        activeChannel = ch.trim() || 'default';
+        updateHookUrl();
+        if (sseSource) {
+          sseSource.close();
+          sseSource = null;
+        }
+        try {
+          const data = await api(`/api/webhooks/${encodeURIComponent(activeChannel)}`);
+          renderWebhookEvents(data.events || []);
+          sseSource = new EventSource(`/api/webhooks/${encodeURIComponent(activeChannel)}/stream`);
+          sseSource.addEventListener('connected', () => {
+            sseBadge.textContent = 'SSE Live';
+            sseBadge.className = 'badge badge-ok';
+          });
+          sseSource.addEventListener('webhook', async () => {
+            const refreshed = await api(`/api/webhooks/${encodeURIComponent(activeChannel)}`);
+            renderWebhookEvents(refreshed.events || []);
+          });
+          sseSource.addEventListener('cleared', () => {
+            renderWebhookEvents([]);
+            webhookDetail.textContent = 'Channel cleared.';
+          });
+          sseSource.onerror = () => {
+            sseBadge.textContent = 'Reconnecting…';
+            sseBadge.className = 'badge badge-warn';
+          };
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      }
+
+      async function sendTestWebhook() {
+        await fetch(`/hook/${encodeURIComponent(activeChannel)}/stripe-demo?env=staging`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Webhook-Signature': 't=1700000000,v1=demo_sig' },
+          body: JSON.stringify({ event: 'invoice.paid', amount: 4900, currency: 'usd', liveTest: true }),
+        });
+        toast('Captured test webhook live!', 'ok');
+      }
+
+      const layout = h(
+        'div',
+        { class: 'grid-2' },
+        h(
+          'div',
+          { class: 'stack' },
+          h(
+            'div',
+            { class: 'card' },
+            h('h2', { class: 'card-title' }, 'Create Live Mock Endpoint (/mock/*)'),
+            h('div', { class: 'row' }, mockMethod, h('div', { style: { flex: '1' } }, mockPath), mockStatus, mockDelay),
+            h('div', {}, h('label', { class: 'field-label' }, 'Response Body (supports {{param.id}}, {{query.x}}, {{timestamp}}, {{uuid}})'), mockBody),
+            h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn btn-primary', onClick: createMock }, 'Add Mock Route')),
+          ),
+          h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Active Mock Routes'), mockList),
+          h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Live Mock Test Output'), mockPreview),
+        ),
+        h(
+          'div',
+          { class: 'stack' },
+          h(
+            'div',
+            { class: 'card' },
+            h('div', { class: 'row-between' }, h('h2', { class: 'card-title' }, 'Live Webhook Inspector (SSE)'), sseBadge),
+            h(
+              'div',
+              { class: 'row' },
+              channelInput,
+              h('button', { type: 'button', class: 'btn btn-sm', onClick: () => connectChannel(channelInput.value) }, 'Switch Channel'),
+              h('button', { type: 'button', class: 'btn btn-primary btn-sm', onClick: sendTestWebhook }, 'Send Test Webhook'),
+              h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => api(`/api/webhooks/${encodeURIComponent(activeChannel)}`, { method: 'DELETE' }) }, 'Clear'),
+            ),
+            h(
+              'div',
+              { class: 'row-between', style: { padding: '8px 10px', borderRadius: '7px', background: 'var(--bg-input)', border: '1px solid var(--border)' } },
+              hookUrlBox,
+              h('button', { type: 'button', class: 'btn btn-ghost btn-xs', onClick: () => copyText(hookUrlBox.textContent, 'Copied webhook URL') }, 'Copy'),
+            ),
+            webhookFeed,
+          ),
+          h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Selected Event Inspector'), webhookDetail),
+        ),
+      );
+
+      root.appendChild(layout);
+      void loadMocks();
+      void connectChannel(activeChannel);
+
+      return () => {
+        if (sseSource) sseSource.close();
+      };
+    },
+  });
+})();

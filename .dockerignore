@@ -1,0 +1,8 @@
+node_modules
+dist-test
+.git
+.github
+tests
+docs
+*.md
+.DS_Store

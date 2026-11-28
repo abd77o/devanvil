@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DevAnvil — Local-First Offline Developer Studio</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script defer src="/app.js"></script>
+  <script defer src="/tools-network.js"></script>
+  <script defer src="/tools-security.js"></script>
+  <script defer src="/tools-data.js"></script>
+  <script defer src="/tools-ops.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Tool Navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
+            <path d="M5 10h22l-3 6H9l-4-6Z" fill="url(#anvilGrad)"/>
+            <path d="M11 16h10l1.5 6h-13L11 16Z" fill="#f59e0b" opacity="0.88"/>
+            <rect x="6" y="22" width="20" height="3.5" rx="1.5" fill="#fb923c"/>
+            <path d="M16 4l1.5 3.5L16 9l-1.5-1.5L16 4Z" fill="#fde68a"/>
+            <defs>
+              <linearGradient id="anvilGrad" x1="5" y1="10" x2="27" y2="16" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#fbbf24"/>
+                <stop offset="1" stop-color="#ea580c"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">DevAnvil</span>
+          <span class="brand-tag">v1.0 · Offline Studio</span>
+        </div>
+        <button class="icon-btn mobile-close" id="closeSidebarBtn" type="button" title="Close menu" aria-label="Close navigation">✕</button>
+      </div>
+
+      <button class="cmd-trigger" id="openCmdPalette" type="button">
+        <span>Quick jump…</span>
+        <kbd>⌘K</kbd>
+      </button>
+
+      <nav class="nav-groups" id="navGroups"></nav>
+
+      <div class="sidebar-footer">
+        <div class="status-pill" id="securityPill" title="Runtime security status">
+          <span class="dot dot-ok"></span>
+          <span>0 deps · Local-only</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-menu" id="openSidebarBtn" type="button" title="Open navigation" aria-label="Open navigation">☰</button>
+          <div>
+            <h1 class="tool-title" id="toolTitle">API Studio</h1>
+            <p class="tool-subtitle" id="toolSubtitle">CORS-free HTTP client, cURL importer, timings &amp; codegen</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span class="badge badge-subtle" id="ssrfBadge">SSRF Guard: Strict</span>
+          <button class="btn btn-ghost btn-sm" id="themeToggleBtn" type="button" title="Toggle dark/light theme">☀ Light</button>
+        </div>
+      </header>
+
+      <main class="workspace" id="workspace" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- Spotlight Command Palette -->
+  <div class="modal-backdrop hidden" id="cmdBackdrop" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmd-modal">
+      <div class="cmd-input-row">
+        <span class="cmd-icon">⌘</span>
+        <input type="text" id="cmdInput" placeholder="Search tools, converters, crypto, mocks, regex…" autocomplete="off" />
+        <kbd>ESC</kbd>
+      </div>
+      <div class="cmd-results" id="cmdResults"></div>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+</body>
+</html>
