@@ -1,0 +1,62 @@
+openapi: 3.0.3
+info:
+  title: Petstore Pro API
+  version: 2.1.0
+  description: Ready-to-mock OpenAPI example for DevAnvil (run `devanvil openapi examples/petstore-openapi.yaml --serve`)
+paths:
+  /pets/{petId}:
+    get:
+      summary: Fetch a pet by ID
+      responses:
+        "200":
+          description: Pet details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pet"
+  /orders:
+    post:
+      summary: Create a new adoption order
+      responses:
+        "201":
+          description: Created order
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+  /orders/{orderId}:
+    delete:
+      summary: Cancel an order
+      responses:
+        "204":
+          description: Order canceled
+components:
+  schemas:
+    Pet:
+      type: object
+      properties:
+        petId:
+          type: string
+        name:
+          type: string
+          example: Ada
+        email:
+          type: string
+          format: email
+        status:
+          type: string
+          example: available
+    Order:
+      type: object
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        amount:
+          type: number
+          example: 49.99
+        confirmed:
+          type: boolean

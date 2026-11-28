@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DevAnvil — Live Offline Developer Studio Playground (Zero Deps)</title>
+    <meta name="description" content="Try DevAnvil right in your browser — 100% client-side, zero network calls. OpenAPI-to-Mock, Secret & .env Guard, LLM Token Studio, JWT, Data/Diff, Regex/ReDoS, Crypto & Ops." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="DevAnvil — Local-First Zero-Dependency Developer Studio & CLI" />
+    <meta property="og:description" content="13 offline developer studios in one zero-dependency runtime. Try the interactive browser playground now — zero telemetry, zero login." />
+    <meta property="og:url" content="https://abd77o.github.io/devanvil/" />
+    <meta property="og:image" content="https://abd77o.github.io/devanvil/social-preview.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="DevAnvil — Zero-Dependency Offline Developer Studio & CLI" />
+    <meta name="twitter:description" content="OpenAPI->Mock, Secret & .env Guard, LLM Token Studio, JWT, CORS-free API Studio, Live SSE Webhooks & CLI." />
+    <meta name="twitter:image" content="https://abd77o.github.io/devanvil/social-preview.png" />
+    <link rel="stylesheet" href="playground.css" />
+  </head>
+  <body>
+    <div class="promo-bar">
+      <div class="promo-left">
+        <span class="badge badge-ok">LIVE PLAYGROUND · 100% IN-BROWSER · 0 NETWORK CALLS</span>
+        <span>Want CORS-free API Studio, Live <code>/mock/*</code> server &amp; SSE Webhooks?</span>
+      </div>
+      <div class="promo-right">
+        <code class="promo-cmd" id="installCmd">curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/main/install.sh | bash</code>
+        <button class="btn btn-xs" id="copyInstallBtn" type="button">Copy Install</button>
+        <a class="btn btn-primary btn-xs" href="https://github.com/abd77o/devanvil" target="_blank" rel="noopener noreferrer">★ Star on GitHub</a>
+      </div>
+    </div>
+
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">⚒</div>
+          <div>
+            <div class="brand-title">DevAnvil</div>
+            <div class="brand-sub">v1.1 · Browser Demo</div>
+          </div>
+        </div>
+        <button class="search-trigger" id="paletteTrigger" type="button">
+          <span>Quick jump…</span>
+          <span class="kbd">⌘K</span>
+        </button>
+        <nav class="nav-scroll" id="sidebarNav" aria-label="Developer tools"></nav>
+        <div class="sidebar-footer">
+          <div><span class="status-dot"></span><span>0 deps · 0 telemetry</span></div>
+          <a href="https://github.com/abd77o/devanvil" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        </div>
+      </aside>
+
+      <div class="main-area">
+        <header class="topbar">
+          <div>
+            <div class="topbar-title" id="toolTitle">DevAnvil Playground</div>
+            <div class="topbar-desc" id="toolDesc">100% client-side execution — nothing leaves your browser.</div>
+          </div>
+          <div class="topbar-actions">
+            <span class="badge badge-ok">Privacy: Air-Gapped</span>
+            <button class="btn btn-sm" id="themeToggle" type="button">☀ Light</button>
+          </div>
+        </header>
+        <main class="workspace" id="workspace"></main>
+      </div>
+    </div>
+
+    <div class="palette-backdrop hidden" id="paletteBackdrop" role="dialog" aria-modal="true" aria-label="Command palette">
+      <div class="palette-modal">
+        <input class="palette-input" id="paletteInput" type="text" placeholder="Jump to studio (openapi, secret, llm, jwt, regex, diff, uuid, cidr)…" autocomplete="off" />
+        <div class="palette-list" id="paletteList"></div>
+      </div>
+    </div>
+    <div class="toast-stack" id="toastStack"></div>
+
+    <script src="playground.js"></script>
+  </body>
+</html>

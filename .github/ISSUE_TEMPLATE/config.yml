@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Try Live Interactive Playground (Zero Install)
+    url: https://abd77o.github.io/devanvil/
+    about: Test OpenAPI-to-Mock, Secret Guard, LLM Tokens, JWT & Regex directly in your browser.
+  - name: Discussions, Ideas & Q&A
+    url: https://github.com/abd77o/devanvil/discussions
+    about: Ask questions, propose new studios, or showcase your DevAnvil pipelines.
+  - name: Report a Security Vulnerability Privately
+    url: https://github.com/abd77o/devanvil/security/advisories/new
+    about: Please never post security vulnerabilities in public issues.
