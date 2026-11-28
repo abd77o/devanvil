@@ -31,8 +31,45 @@
       const loadBody = h('textarea', { rows: 2, placeholder: 'Optional JSON body for POST/PUT…' });
 
       const loadStatsRow = h('div', { class: 'row' });
+      const loadDiffRow = h('div', { class: 'row' });
       const loadHistBox = h('div', { class: 'stack' });
       const loadJsonOut = h('pre', { class: 'code-box' }, 'Configure URL, total requests & concurrency and click "Run Load Test" to measure RPS, P50/P90/P95/P99 & histogram.');
+      let lastLoadReport = null;
+      let baselineReport = null;
+
+      function renderBaselineDiff(curr) {
+        loadDiffRow.textContent = '';
+        if (!baselineReport || !curr) return;
+        const rpsDelta = baselineReport.requestsPerSec > 0
+          ? Math.round(((curr.requestsPerSec - baselineReport.requestsPerSec) / baselineReport.requestsPerSec) * 1000) / 10
+          : 0;
+        const p95Delta = Math.round((curr.latencyMs.p95 - baselineReport.latencyMs.p95) * 10) / 10;
+        loadDiffRow.appendChild(h('span', { class: 'badge badge-subtle' }, `Baseline: ${baselineReport.requestsPerSec} req/s · P95 ${baselineReport.latencyMs.p95}ms`));
+        loadDiffRow.appendChild(
+          h('span', { class: rpsDelta >= 0 ? 'badge badge-ok' : 'badge badge-err' }, `RPS ${rpsDelta >= 0 ? '+' : ''}${rpsDelta}%`),
+        );
+        loadDiffRow.appendChild(
+          h('span', { class: p95Delta <= 0 ? 'badge badge-ok' : 'badge badge-warn' }, `P95 ${p95Delta >= 0 ? '+' : ''}${p95Delta}ms`),
+        );
+      }
+
+      const pinBaselineBtn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-ghost btn-sm',
+          onClick: () => {
+            if (!lastLoadReport) {
+              toast('Run a load test first before pinning a baseline', 'err');
+              return;
+            }
+            baselineReport = lastLoadReport;
+            renderBaselineDiff(lastLoadReport);
+            toast(`Pinned baseline (${baselineReport.requestsPerSec} req/s, P95 ${baselineReport.latencyMs.p95}ms)`, 'ok');
+          },
+        },
+        'Pin Baseline',
+      );
 
       function parseHeaders(text) {
         const out = {};
@@ -63,6 +100,7 @@
                   useEnvironment: true,
                 },
               });
+              lastLoadReport = rep;
               loadStatsRow.textContent = '';
               loadStatsRow.appendChild(h('span', { class: 'badge badge-ok' }, `${rep.requestsPerSec} req/s`));
               loadStatsRow.appendChild(h('span', { class: 'badge badge-info' }, `P50 ${rep.latencyMs.p50}ms`));
@@ -70,6 +108,7 @@
               loadStatsRow.appendChild(h('span', { class: 'badge badge-warn' }, `P99 ${rep.latencyMs.p99}ms`));
               loadStatsRow.appendChild(h('span', { class: rep.failedRequests ? 'badge badge-err' : 'badge badge-ok' }, `${rep.succeededRequests}/${rep.completedRequests} OK`));
               loadStatsRow.appendChild(h('span', { class: 'badge badge-subtle' }, `${rep.throughputKbPerSec} KB/s`));
+              renderBaselineDiff(rep);
 
               loadHistBox.textContent = '';
               for (const b of rep.histogram || []) {
@@ -115,9 +154,11 @@
             h('span', { style: { fontSize: '12px', color: 'var(--text-dim)' } }, 'Conc:'),
             loadConcurrency,
             runLoadBtn,
+            pinBaselineBtn,
           ),
           h('div', { class: 'grid-2' }, loadHeaders, loadBody),
           loadStatsRow,
+          loadDiffRow,
           loadHistBox,
           loadJsonOut,
         ),
@@ -342,24 +383,44 @@
         ),
       );
 
-      // ─── Tab 2: Zero-Trust Sandboxed Local Plugins ────────────────────────
+      // ─── Tab 2: Zero-Trust Sandboxed Local Plugins (Worker + VM + In-Browser Code Editor) ──
       const pluginsDirBadge = h('span', { class: 'badge badge-subtle' }, 'Loading…');
       const scaffoldIdIn = h('input', { type: 'text', placeholder: 'New plugin id (e.g. my-formatter)' });
       const pluginSel = h('select', { style: { width: '240px' } });
+      const pluginCodeEditor = h('textarea', { rows: 8, placeholder: 'Select a plugin to view & edit its handler.js source right here…' });
       const pluginInput = h('textarea', { rows: 6, value: 'alpha\nbeta\ngamma', placeholder: 'Input passed into plugin transform(input, options)…' });
-      const pluginOut = h('pre', { class: 'code-box' }, 'Scaffold or install a plugin in ~/.devanvil/plugins/<id>/ and run it safely inside the 500ms Zero-Trust VM Sandbox.');
+      const pluginOut = h('pre', { class: 'code-box' }, 'Scaffold or install a plugin in ~/.devanvil/plugins/<id>/ and run it safely inside the isolated Worker Thread + VM Sandbox.');
 
-      async function refreshPlugins() {
+      async function loadSelectedPluginSource() {
+        if (!pluginSel.value) {
+          pluginCodeEditor.value = '';
+          return;
+        }
+        try {
+          const data = await api(`/api/plugins/${encodeURIComponent(pluginSel.value)}/source`);
+          pluginCodeEditor.value = data.code || '';
+        } catch (err) {
+          pluginCodeEditor.value = '';
+          toast(err.message, 'err');
+        }
+      }
+
+      pluginSel.addEventListener('change', () => { void loadSelectedPluginSource(); });
+
+      async function refreshPlugins(selectId) {
         try {
           const data = await api('/api/plugins');
-          pluginsDirBadge.textContent = `Plugins Dir: ${data.pluginsDir} (${data.plugins.length} installed)`;
+          pluginsDirBadge.textContent = `Plugins Dir: ${data.pluginsDir} (${data.plugins.length} installed · ${data.isolation || 'worker_threads+vm'})`;
+          const prev = selectId || pluginSel.value;
           pluginSel.textContent = '';
           if (!data.plugins.length) {
             pluginSel.appendChild(h('option', { value: '' }, '(No plugins installed yet — scaffold one!)'));
+            pluginCodeEditor.value = '';
           } else {
             for (const p of data.plugins) {
-              pluginSel.appendChild(h('option', { value: p.id }, `${p.name} (v${p.version})`));
+              pluginSel.appendChild(h('option', { value: p.id, selected: p.id === prev }, `${p.name} (v${p.version})`));
             }
+            await loadSelectedPluginSource();
           }
         } catch (err) {
           toast(err.message, 'err');
@@ -373,13 +434,13 @@
           h(
             'div',
             { class: 'row-between' },
-            h('div', { class: 'row' }, h('h2', { class: 'card-title' }, 'Zero-Trust VM Plugin Sandbox'), pluginsDirBadge),
-            h('button', { type: 'button', class: 'btn btn-ghost btn-xs', onClick: refreshPlugins }, 'Refresh'),
+            h('div', { class: 'row' }, h('h2', { class: 'card-title' }, 'Zero-Trust Worker + VM Plugin Sandbox'), pluginsDirBadge),
+            h('button', { type: 'button', class: 'btn btn-ghost btn-xs', onClick: () => refreshPlugins() }, 'Refresh'),
           ),
           h(
             'div',
             { class: 'finding pass' },
-            'Every local plugin executes inside an isolated node:vm context: NO require, NO fs, NO process, NO network access, strict 500ms CPU cap.',
+            'Hardened Isolation: isolated node:worker_threads + no-codegen VM (no eval/Function/constructor escape, empty env, 48MB heap cap, hard terminate on 500ms timeout).',
           ),
           h(
             'div',
@@ -392,10 +453,11 @@
                 class: 'btn btn-sm',
                 onClick: async () => {
                   try {
-                    const res = await api('/api/plugins/scaffold', { body: { id: scaffoldIdIn.value.trim() } });
+                    const id = scaffoldIdIn.value.trim();
+                    const res = await api('/api/plugins/scaffold', { body: { id } });
                     scaffoldIdIn.value = '';
                     toast(`Scaffolded plugin at ${res.created.dirPath}`, 'ok');
-                    await refreshPlugins();
+                    await refreshPlugins(id.toLowerCase().replace(/[^a-z0-9-_]+/g, '-'));
                   } catch (err) {
                     toast(err.message, 'err');
                   }
@@ -423,16 +485,57 @@
                       body: { input: pluginInput.value },
                     });
                     pluginOut.textContent = res.output;
-                    toast(`Plugin "${res.pluginId}" ran in ${res.durationMs}ms`, 'ok');
+                    toast(`Plugin "${res.pluginId}" ran in ${res.durationMs}ms (${res.isolation})`, 'ok');
                   } catch (err) {
                     pluginOut.textContent = err.message;
                     toast(err.message, 'err');
                   }
                 },
               },
-              'Run Plugin in Sandbox',
+              'Run in Worker Sandbox',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'btn btn-sm',
+                onClick: async () => {
+                  if (!pluginSel.value) return;
+                  try {
+                    await api(`/api/plugins/${encodeURIComponent(pluginSel.value)}/source`, {
+                      method: 'PUT',
+                      body: { code: pluginCodeEditor.value },
+                    });
+                    toast(`Saved source for "${pluginSel.value}"`, 'ok');
+                  } catch (err) {
+                    toast(err.message, 'err');
+                  }
+                },
+              },
+              'Save Code',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'btn btn-ghost btn-sm',
+                onClick: async () => {
+                  if (!pluginSel.value) return;
+                  try {
+                    const target = pluginSel.value;
+                    await api(`/api/plugins/${encodeURIComponent(target)}`, { method: 'DELETE' });
+                    toast(`Deleted plugin "${target}"`, 'ok');
+                    await refreshPlugins();
+                  } catch (err) {
+                    toast(err.message, 'err');
+                  }
+                },
+              },
+              'Delete Plugin',
             ),
           ),
+          h('label', { class: 'field-label' }, 'Plugin Source (handler.js)'),
+          pluginCodeEditor,
           h('div', { class: 'grid-2' }, pluginInput, pluginOut),
         ),
       );

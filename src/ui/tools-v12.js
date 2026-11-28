@@ -158,26 +158,189 @@
             for (const col of ws.collections) {
               const reqRows = h('div', { class: 'stack' });
               for (const req of col.requests || []) {
-                reqRows.appendChild(
+                const aCount = (req.assertions || []).length;
+                const eCount = (req.extract || []).length;
+                const editorPanel = h('div', { class: 'stack', style: { display: 'none', marginTop: '6px', padding: '8px', background: 'var(--bg-input)', borderRadius: '6px', border: '1px solid var(--border)' } });
+
+                // Visual Assertions & Request Chaining (extract) Builder
+                const assertionsState = (req.assertions || []).map((x) => ({ ...x }));
+                const extractState = (req.extract || []).map((x) => ({ ...x }));
+                const assertionsWrap = h('div', { class: 'stack' });
+                const extractWrap = h('div', { class: 'stack' });
+
+                function renderAssertionsEditor() {
+                  assertionsWrap.textContent = '';
+                  if (!assertionsState.length) {
+                    assertionsWrap.appendChild(h('div', { style: { fontSize: '11.5px', color: 'var(--text-dim)' } }, 'No assertions yet (defaults to HTTP 2xx).'));
+                  }
+                  assertionsState.forEach((a, idx) => {
+                    const typeSel = h(
+                      'select',
+                      { style: { width: '135px' } },
+                      ['status', 'jsonPathEquals', 'bodyContains', 'headerContains', 'maxLatencyMs'].map((t) =>
+                        h('option', { value: t, selected: a.type === t }, t),
+                      ),
+                    );
+                    const targetIn = h('input', { type: 'text', value: a.target || '', placeholder: 'target (e.g. $.user / content-type)', style: { width: '170px' } });
+                    const expIn = h('input', { type: 'text', value: a.expected !== undefined ? String(a.expected) : '', placeholder: 'expected value (e.g. 200 / true)', style: { flex: '1' } });
+                    typeSel.addEventListener('change', () => { a.type = typeSel.value; });
+                    targetIn.addEventListener('input', () => { a.target = targetIn.value || undefined; });
+                    expIn.addEventListener('input', () => {
+                      const v = expIn.value.trim();
+                      if (a.type === 'status' || a.type === 'maxLatencyMs') a.expected = Number(v) || 0;
+                      else if (v === 'true') a.expected = true;
+                      else if (v === 'false') a.expected = false;
+                      else if (v !== '' && !Number.isNaN(Number(v)) && a.type === 'jsonPathEquals') a.expected = Number(v);
+                      else a.expected = expIn.value;
+                    });
+                    assertionsWrap.appendChild(
+                      h(
+                        'div',
+                        { class: 'row' },
+                        typeSel,
+                        targetIn,
+                        expIn,
+                        h('button', { type: 'button', class: 'btn btn-xs btn-ghost', onClick: () => { assertionsState.splice(idx, 1); renderAssertionsEditor(); } }, 'x'),
+                      ),
+                    );
+                  });
+                }
+
+                function renderExtractEditor() {
+                  extractWrap.textContent = '';
+                  if (!extractState.length) {
+                    extractWrap.appendChild(h('div', { style: { fontSize: '11.5px', color: 'var(--text-dim)' } }, 'No chained variables extracted yet (e.g. TOKEN from $.accessToken).'));
+                  }
+                  extractState.forEach((ex, idx) => {
+                    const varIn = h('input', { type: 'text', value: ex.variable || '', placeholder: 'VAR_NAME (e.g. TOKEN)', style: { width: '130px' } });
+                    const srcSel = h(
+                      'select',
+                      { style: { width: '110px' } },
+                      ['jsonPath', 'header'].map((s) => h('option', { value: s, selected: ex.source === s }, s)),
+                    );
+                    const exprIn = h('input', { type: 'text', value: ex.expression || '', placeholder: '$.accessToken or x-session-id', style: { flex: '1' } });
+                    varIn.addEventListener('input', () => { ex.variable = varIn.value.trim(); });
+                    srcSel.addEventListener('change', () => { ex.source = srcSel.value; });
+                    exprIn.addEventListener('input', () => { ex.expression = exprIn.value.trim(); });
+                    extractWrap.appendChild(
+                      h(
+                        'div',
+                        { class: 'row' },
+                        varIn,
+                        srcSel,
+                        exprIn,
+                        h('button', { type: 'button', class: 'btn btn-xs btn-ghost', onClick: () => { extractState.splice(idx, 1); renderExtractEditor(); } }, 'x'),
+                      ),
+                    );
+                  });
+                }
+
+                renderAssertionsEditor();
+                renderExtractEditor();
+
+                editorPanel.appendChild(
                   h(
                     'div',
-                    { class: 'row-between', style: { padding: '6px 8px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border)' } },
-                    h(
-                      'div',
-                      { class: 'row' },
-                      h('span', { class: 'badge badge-info' }, req.method),
-                      h('strong', { style: { fontSize: '12.5px' } }, req.name),
-                      h('span', { class: 'mono', style: { fontSize: '11.5px', color: 'var(--text-dim)' } }, req.url),
-                    ),
+                    { class: 'row-between' },
+                    h('strong', { style: { fontSize: '12px' } }, 'Assertions (Test Rules)'),
+                    h('button', { type: 'button', class: 'btn btn-xs', onClick: () => { assertionsState.push({ type: 'status', expected: 200 }); renderAssertionsEditor(); } }, '+ Assertion'),
+                  ),
+                );
+                editorPanel.appendChild(assertionsWrap);
+                editorPanel.appendChild(
+                  h(
+                    'div',
+                    { class: 'row-between' },
+                    h('strong', { style: { fontSize: '12px' } }, 'Request Chaining (Extract -> {{VAR}} for next requests)'),
+                    h('button', { type: 'button', class: 'btn btn-xs', onClick: () => { extractState.push({ variable: 'TOKEN', source: 'jsonPath', expression: '$.token' }); renderExtractEditor(); } }, '+ Extract Var'),
+                  ),
+                );
+                editorPanel.appendChild(extractWrap);
+                editorPanel.appendChild(
+                  h(
+                    'div',
+                    { class: 'row' },
                     h(
                       'button',
                       {
                         type: 'button',
                         class: 'btn btn-xs btn-primary',
-                        onClick: () => openInApiStudio({ method: req.method, url: req.url, headers: req.headers || {}, body: req.body || '' }),
+                        onClick: async () => {
+                          try {
+                            await api(`/api/workspace/collections/${encodeURIComponent(col.id)}/requests/${encodeURIComponent(req.id)}`, {
+                              method: 'PUT',
+                              body: {
+                                assertions: assertionsState.filter((a) => a.type),
+                                extract: extractState.filter((e) => e.variable && e.expression),
+                              },
+                            });
+                            toast(`Saved rules & chaining for "${req.name}"`, 'ok');
+                            await refreshWorkspace();
+                          } catch (err) {
+                            toast(err.message, 'err');
+                          }
+                        },
                       },
-                      'Open in API Studio ->',
+                      'Save Rules & Chaining',
                     ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        class: 'btn btn-xs btn-ghost',
+                        onClick: async () => {
+                          await api(`/api/workspace/collections/${encodeURIComponent(col.id)}/requests/${encodeURIComponent(req.id)}`, { method: 'DELETE' });
+                          toast(`Deleted request "${req.name}"`, 'ok');
+                          await refreshWorkspace();
+                        },
+                      },
+                      'Delete Request',
+                    ),
+                  ),
+                );
+
+                reqRows.appendChild(
+                  h(
+                    'div',
+                    { class: 'stack', style: { padding: '6px 8px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border)' } },
+                    h(
+                      'div',
+                      { class: 'row-between' },
+                      h(
+                        'div',
+                        { class: 'row' },
+                        h('span', { class: 'badge badge-info' }, req.method),
+                        h('strong', { style: { fontSize: '12.5px' } }, req.name),
+                        h('span', { class: 'mono', style: { fontSize: '11.5px', color: 'var(--text-dim)' } }, req.url),
+                        aCount ? h('span', { class: 'badge badge-ok' }, `${aCount} assert`) : null,
+                        eCount ? h('span', { class: 'badge badge-warn' }, `${eCount} chain`) : null,
+                      ),
+                      h(
+                        'div',
+                        { class: 'row' },
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            class: 'btn btn-xs btn-ghost',
+                            onClick: () => {
+                              editorPanel.style.display = editorPanel.style.display === 'none' ? '' : 'none';
+                            },
+                          },
+                          'Rules / Chain',
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            class: 'btn btn-xs btn-primary',
+                            onClick: () => openInApiStudio({ method: req.method, url: req.url, headers: req.headers || {}, body: req.body || '' }),
+                          },
+                          'Open ->',
+                        ),
+                      ),
+                    ),
+                    editorPanel,
                   ),
                 );
               }
@@ -203,6 +366,7 @@
                               const rep = res.report;
                               runOutputBox.style.display = '';
                               runOutputBox.textContent = JSON.stringify(rep, null, 2);
+                              runOutputBox.dataset.junit = res.junitXml || '';
                               toast(`Collection "${col.name}": ${rep.passedRequests}/${rep.totalRequests} passed (${rep.totalDurationMs}ms)`, rep.passed ? 'ok' : 'err');
                             } catch (err) {
                               toast(err.message, 'err');
@@ -210,6 +374,18 @@
                           },
                         },
                         'Run Tests',
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          class: 'btn btn-xs btn-ghost',
+                          onClick: () => {
+                            if (runOutputBox.dataset.junit) copyText(runOutputBox.dataset.junit, 'Copied JUnit XML report!');
+                            else toast('Run collection tests first to generate JUnit XML', 'err');
+                          },
+                        },
+                        'Copy JUnit',
                       ),
                       h(
                         'button',

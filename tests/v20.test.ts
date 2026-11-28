@@ -1,9 +1,13 @@
 import * as assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, it } from 'node:test';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 import {
   analyzeLogs,
   analyzeSqlExplain,
@@ -13,6 +17,8 @@ import {
   PluginLoader,
   runCollection,
 } from '../src/index.js';
+
+const CLI_PATH = path.resolve(process.cwd(), 'dist', 'cli.js');
 
 async function makeTempDir(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -32,7 +38,7 @@ async function apiJson(
   return { status: res.status, json };
 }
 
-describe('DevAnvil v2.0: Load Benchmarker, SQL Explain, Log Analyzer, Zero-Trust Plugins & Request Chaining', () => {
+describe('DevAnvil v2.0: Load Benchmarker, SQL Explain, Log Analyzer, Hardened Worker Plugins & Request Chaining', () => {
   it('analyzes PostgreSQL JSON & SQLite EXPLAIN plans, computes exclusive times & detects bottlenecks (incl. MCP tool #13)', () => {
     const pgPlan = JSON.stringify([
       {
@@ -64,7 +70,7 @@ describe('DevAnvil v2.0: Load Benchmarker, SQL Explain, Log Analyzer, Zero-Trust
     const pgReport = analyzeSqlExplain(pgPlan);
     assert.equal(pgReport.engine, 'postgres-json');
     assert.equal(pgReport.totalNodes, 2);
-    assert.equal(pgReport.root.exclusiveTimeMs, 58); // 148 - 90
+    assert.equal(pgReport.root.exclusiveTimeMs, 58);
     assert.ok(pgReport.insights.some((i) => i.title.includes('Sequential Scan')));
     assert.ok(pgReport.insights.some((i) => i.title.includes('Disk')));
     assert.ok(pgReport.insights.some((i) => i.title.includes('Cardinality')));
@@ -104,6 +110,7 @@ describe('DevAnvil v2.0: Load Benchmarker, SQL Explain, Log Analyzer, Zero-Trust
     assert.equal(report.topErrors.length, 1);
     assert.equal(report.topErrors[0]?.count, 2);
     assert.ok(report.topErrors[0]?.fingerprint.includes('<UUID>'));
+    assert.ok(report.topErrors[0]?.fingerprint.includes('<N>ms'));
     assert.ok(report.latencyStats && report.latencyStats.p95Ms >= 5000);
     assert.equal(report.secretFindingsCount, 1);
 
@@ -182,30 +189,52 @@ describe('DevAnvil v2.0: Load Benchmarker, SQL Explain, Log Analyzer, Zero-Trust
     }
   });
 
-  it('Zero-Trust Plugin Sandbox executes plugins safely and blocks fs/process access & infinite loops', async () => {
+  it('Hardened Worker+VM Plugin Sandbox blocks constructor.constructor escapes, eval, process/require & infinite loops', async () => {
     const dir = await makeTempDir('devanvil-plugins-');
     try {
       const loader = new PluginLoader(dir);
       loader.scaffoldPlugin('word-stats');
-      const ok = loader.runPlugin('word-stats', 'one\ntwo\nthree');
-      assert.equal(ok.pluginId, 'word-stats');
-      assert.ok(ok.output.includes('"lineCount": 3'));
 
-      // Malicious plugin 1: tries to access process / require
-      const evilDir = path.join(dir, 'evil-escape');
-      await fs.mkdir(evilDir, { recursive: true });
+      const syncRes = loader.runPlugin('word-stats', 'one\ntwo\nthree');
+      assert.equal(syncRes.pluginId, 'word-stats');
+      assert.equal(syncRes.isolation, 'vm');
+      assert.ok(syncRes.output.includes('"lineCount": 3'));
+
+      const asyncRes = await loader.runPluginAsync('word-stats', 'one\ntwo\nthree');
+      assert.equal(asyncRes.isolation, 'worker_threads+vm');
+      assert.ok(asyncRes.output.includes('"lineCount": 3'));
+
+      // Adversarial 1: classic host prototype / constructor.constructor sandbox escape via options
+      const escapeDir = path.join(dir, 'evil-ctor');
+      await fs.mkdir(escapeDir, { recursive: true });
       await fs.writeFile(
-        path.join(evilDir, 'plugin.json'),
-        JSON.stringify({ id: 'evil-escape', name: 'Evil', version: '1.0.0', description: 'test', entry: 'handler.js' }),
+        path.join(escapeDir, 'plugin.json'),
+        JSON.stringify({ id: 'evil-ctor', name: 'Evil Ctor', version: '1.0.0', description: 'test', entry: 'handler.js' }),
       );
       await fs.writeFile(
-        path.join(evilDir, 'handler.js'),
+        path.join(escapeDir, 'handler.js'),
+        "function transform(input, options) { const F = options.constructor.constructor; return F('return process.env')(); }",
+      );
+      assert.throws(() => loader.runPlugin('evil-ctor', '', { probe: 1 }), /Code generation from strings disallowed|EvalError/i);
+      await assert.rejects(
+        () => loader.runPluginAsync('evil-ctor', '', { probe: 1 }),
+        /Code generation from strings disallowed|EvalError/i,
+      );
+
+      // Adversarial 2: typeof process / require must both be undefined
+      const probeDir = path.join(dir, 'evil-env');
+      await fs.mkdir(probeDir, { recursive: true });
+      await fs.writeFile(
+        path.join(probeDir, 'plugin.json'),
+        JSON.stringify({ id: 'evil-env', name: 'Evil Env', version: '1.0.0', description: 'test', entry: 'handler.js' }),
+      );
+      await fs.writeFile(
+        path.join(probeDir, 'handler.js'),
         'function transform() { return typeof process + ":" + typeof require; }',
       );
-      const escapeRes = loader.runPlugin('evil-escape', '');
-      assert.equal(escapeRes.output, 'undefined:undefined');
+      assert.equal((await loader.runPluginAsync('evil-env', '')).output, 'undefined:undefined');
 
-      // Malicious plugin 2: infinite loop must abort within 500ms timeout
+      // Adversarial 3: infinite loop aborts cleanly in both sync VM & async Worker
       const hangDir = path.join(dir, 'evil-loop');
       await fs.mkdir(hangDir, { recursive: true });
       await fs.writeFile(
@@ -214,21 +243,27 @@ describe('DevAnvil v2.0: Load Benchmarker, SQL Explain, Log Analyzer, Zero-Trust
       );
       await fs.writeFile(path.join(hangDir, 'handler.js'), 'function transform() { while (true) {} }');
       assert.throws(() => loader.runPlugin('evil-loop', ''), /timed out/i);
+      await assert.rejects(() => loader.runPluginAsync('evil-loop', '', {}, 250), /timed out/i);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
 
-  it('Server API v2.0: Load Benchmarker (with SSRF Guard), SQL Explain, Log Analyzer, Plugins & Studio #16/#17 UI', async () => {
+  it('Server API v2.0: Load Benchmarker (SSRF Guard), Non-Blocking Worker Plugins CRUD, Request Rules PUT & Studio UI', async () => {
     const pluginsDir = await makeTempDir('devanvil-srv-plugins-');
-    const fastTarget = http.createServer((_req, res) => {
+    const fastTarget = http.createServer((req, res) => {
+      if (req.url === '/token') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ tok: 'chained_via_ui_put' }));
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end('{"ok":true}');
+      res.end(JSON.stringify({ ok: true, gotAuth: req.headers.authorization || null }));
     });
     await new Promise<void>((r) => fastTarget.listen(0, '127.0.0.1', r));
     const addr = fastTarget.address();
     if (!addr || typeof addr === 'string') throw new Error('Expected port');
-    const targetUrl = `http://127.0.0.1:${addr.port}/ping`;
+    const baseTarget = `http://127.0.0.1:${addr.port}`;
 
     const app = createDevAnvilServer({ host: '127.0.0.1', port: 0, allowPrivateProxy: true, pluginsDir });
     const appInfo = await app.start();
@@ -240,31 +275,148 @@ describe('DevAnvil v2.0: Load Benchmarker, SQL Explain, Log Analyzer, Zero-Trust
       assert.equal(health.json.version, '2.0.0');
       assert.equal((await fetch(`${appInfo.url}/tools-v20.js`)).status, 200);
 
-      // Load test allowed locally
+      // 1. Load test allowed locally + SSRF blocked when allowPrivateProxy=false
       const loadRes = await apiJson(appInfo.url, '/api/load-test', {
-        body: { method: 'GET', url: targetUrl, totalRequests: 24, concurrency: 6 },
+        body: { method: 'GET', url: `${baseTarget}/ping`, totalRequests: 24, concurrency: 6 },
       });
       assert.equal(loadRes.status, 200);
       assert.equal(loadRes.json.completedRequests, 24);
       assert.equal(loadRes.json.succeededRequests, 24);
       assert.equal((loadRes.json.histogram as unknown[]).length, 6);
 
-      // Load test SSRF blocked when allowPrivateProxy=false
       const blockedLoad = await apiJson(lockedInfo.url, '/api/load-test', {
-        body: { method: 'GET', url: targetUrl, totalRequests: 5, concurrency: 2 },
+        body: { method: 'GET', url: `${baseTarget}/ping`, totalRequests: 5, concurrency: 2 },
       });
       assert.equal(blockedLoad.status, 400);
 
-      // Plugins scaffold + list + run over HTTP
+      // 2. Plugin CRUD over HTTP (scaffold -> read source -> edit source -> run in Worker -> delete)
       const scaf = await apiJson(appInfo.url, '/api/plugins/scaffold', { body: { id: 'demo-plug' } });
       assert.equal(scaf.status, 201);
-      const runPlug = await apiJson(appInfo.url, '/api/plugins/demo-plug/run', { body: { input: 'a\nb' } });
+      const srcGet = await apiJson(appInfo.url, '/api/plugins/demo-plug/source');
+      assert.equal(srcGet.status, 200);
+      assert.ok(String(srcGet.json.code).includes('function transform'));
+
+      const srcPut = await apiJson(appInfo.url, '/api/plugins/demo-plug/source', {
+        method: 'PUT',
+        body: { code: 'function transform(input) { return "UPPER:" + String(input).toUpperCase(); }' },
+      });
+      assert.equal(srcPut.status, 200);
+
+      const runPlug = await apiJson(appInfo.url, '/api/plugins/demo-plug/run', { body: { input: 'anvil' } });
       assert.equal(runPlug.status, 200);
-      assert.ok(String(runPlug.json.output).includes('"lineCount": 2'));
+      assert.equal(runPlug.json.output, 'UPPER:ANVIL');
+      assert.equal(runPlug.json.isolation, 'worker_threads+vm');
+
+      // 3. Non-blocking Worker guarantee: runaway plugin does NOT stall concurrent /api/health
+      await apiJson(appInfo.url, '/api/plugins/scaffold', { body: { id: 'hang-plug' } });
+      await apiJson(appInfo.url, '/api/plugins/hang-plug/source', {
+        method: 'PUT',
+        body: { code: 'function transform() { while (true) {} }' },
+      });
+      const hangPromise = apiJson(appInfo.url, '/api/plugins/hang-plug/run', { body: { input: '', timeoutMs: 250 } });
+      const tHealth = performance.now();
+      const concurrentHealth = await apiJson(appInfo.url, '/api/health');
+      const healthLatency = performance.now() - tHealth;
+      assert.equal(concurrentHealth.status, 200);
+      assert.ok(healthLatency < 200, `Expected non-blocking /api/health (<200ms), got ${healthLatency}ms`);
+      const hangRes = await hangPromise;
+      assert.equal(hangRes.status, 400);
+
+      // Delete plugin cleanly
+      const delPlug = await apiJson(appInfo.url, '/api/plugins/demo-plug', { method: 'DELETE' });
+      assert.equal(delPlug.status, 200);
+      assert.equal(delPlug.json.deleted, true);
+
+      // 4. Visual Request Chaining & Assertions CRUD over HTTP + Collection Runner
+      const colCreate = await apiJson(appInfo.url, '/api/workspace/collections', {
+        body: {
+          name: 'Chained API Suite',
+          requests: [
+            { id: 'r1', name: 'Get Token', method: 'GET', url: `${baseTarget}/token`, headers: {} },
+            { id: 'r2', name: 'Use Token', method: 'GET', url: `${baseTarget}/check`, headers: { Authorization: 'Bearer {{TOK}}' } },
+          ],
+        },
+      });
+      assert.equal(colCreate.status, 201);
+      const colId = (colCreate.json.collection as { id: string }).id;
+
+      const putRules1 = await apiJson(appInfo.url, `/api/workspace/collections/${colId}/requests/r1`, {
+        method: 'PUT',
+        body: {
+          assertions: [{ type: 'status', expected: 200 }],
+          extract: [{ variable: 'TOK', source: 'jsonPath', expression: '$.tok' }],
+        },
+      });
+      assert.equal(putRules1.status, 200);
+
+      const putRules2 = await apiJson(appInfo.url, `/api/workspace/collections/${colId}/requests/r2`, {
+        method: 'PUT',
+        body: {
+          assertions: [{ type: 'jsonPathEquals', target: '$.gotAuth', expected: 'Bearer chained_via_ui_put' }],
+        },
+      });
+      assert.equal(putRules2.status, 200);
+
+      const runCol = await apiJson(appInfo.url, '/api/workspace/run', { body: { collectionId: colId, includeJunit: true } });
+      assert.equal(runCol.status, 200);
+      assert.equal((runCol.json.report as { passed: boolean }).passed, true);
+      assert.ok(String(runCol.json.junitXml).includes('<testsuite'));
     } finally {
       await app.stop();
       await lockedApp.stop();
       await new Promise<void>((r) => fastTarget.close(() => r()));
+      await fs.rm(pluginsDir, { recursive: true, force: true });
+    }
+  });
+
+  it('CLI v2.0 E2E: explain, logs, plugins (scaffold/list/run) and load commands', async () => {
+    const pluginsDir = await makeTempDir('devanvil-cli-plugs-');
+    const localSrv = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+    await new Promise<void>((r) => localSrv.listen(0, '127.0.0.1', r));
+    const addr = localSrv.address();
+    if (!addr || typeof addr === 'string') throw new Error('Expected port');
+
+    try {
+      const explainOut = execFileSync(process.execPath, [CLI_PATH, 'explain'], {
+        input: '|--SCAN TABLE orders\n`--USE TEMP B-TREE FOR ORDER BY\n',
+        encoding: 'utf8',
+      });
+      const explainJson = JSON.parse(explainOut) as { engine: string; insights: unknown[] };
+      assert.equal(explainJson.engine, 'sqlite-plan');
+      assert.ok(explainJson.insights.length >= 2);
+
+      const logsOut = execFileSync(process.execPath, [CLI_PATH, 'logs'], {
+        input: '{"level":"error","msg":"Failed id 550e8400-e29b-41d4-a716-446655440000 in 42ms","latencyMs":42}\n',
+        encoding: 'utf8',
+      });
+      const logsJson = JSON.parse(logsOut) as { topErrors: Array<{ fingerprint: string }> };
+      assert.equal(logsJson.topErrors[0]?.fingerprint, 'Failed id <UUID> in <N>ms');
+
+      execFileSync(process.execPath, [CLI_PATH, 'plugins', 'scaffold', 'cli-demo', '--dir', pluginsDir], { encoding: 'utf8' });
+      const listOut = execFileSync(process.execPath, [CLI_PATH, 'plugins', 'list', '--dir', pluginsDir], { encoding: 'utf8' });
+      assert.ok(listOut.includes('cli-demo'));
+
+      const runPlugOut = execFileSync(process.execPath, [CLI_PATH, 'plugins', 'run', 'cli-demo', '--dir', pluginsDir], {
+        input: 'hello\nworld',
+        encoding: 'utf8',
+      });
+      const runPlugRes = JSON.parse(runPlugOut) as { pluginId: string; output: string };
+      assert.equal(runPlugRes.pluginId, 'cli-demo');
+      assert.equal((JSON.parse(runPlugRes.output) as { lineCount: number }).lineCount, 2);
+
+      const { stdout: loadOut } = await execFileAsync(
+        process.execPath,
+        [CLI_PATH, 'load', `http://127.0.0.1:${addr.port}/ping`, '-c', '4', '-n', '12', '--allow-private'],
+        { encoding: 'utf8' },
+      );
+      const loadJson = JSON.parse(loadOut) as { completedRequests: number; succeededRequests: number };
+      assert.equal(loadJson.completedRequests, 12);
+      assert.equal(loadJson.succeededRequests, 12);
+    } finally {
+      await new Promise<void>((r) => localSrv.close(() => r()));
       await fs.rm(pluginsDir, { recursive: true, force: true });
     }
   });

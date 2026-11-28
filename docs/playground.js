@@ -1359,6 +1359,97 @@ components:
       },
     },
     {
+      id: 'log-analyzer-demo',
+      group: 'Pro Studios',
+      name: 'Log Analyzer & Fingerprints',
+      icon: '📋',
+      badge: 'v2.0',
+      subtitle: 'Browser NDJSON/App Log Analyzer: Deduplicate Error Fingerprints, Compute P95 Latency & Spot Secret Leaks',
+      keywords: ['log', 'logs', 'ndjson', 'jsonl', 'error', 'fingerprint', 'latency', 'p95'],
+      render(root) {
+        const sample = [
+          '{"level":"info","msg":"GET /api/orders","status":200,"latencyMs":18}',
+          '{"level":"info","msg":"GET /api/orders","status":200,"latencyMs":24}',
+          '{"level":"error","msg":"DB timeout for order 550e8400-e29b-41d4-a716-446655440000 after 5002ms","status":503,"latencyMs":5002}',
+          '{"level":"error","msg":"DB timeout for order 123e4567-e89b-12d3-a456-426614174000 after 5011ms","status":503,"latencyMs":5011}',
+          '{"level":"warn","msg":"Rate limit hit from IP 10.0.4.22","status":429,"latencyMs":9}',
+        ].join('\n');
+        const logIn = h('textarea', { rows: 10, value: sample });
+        const statsRow = h('div', { class: 'row' });
+        const outBox = h('div', { class: 'stack' });
+
+        function fp(msg) {
+          return String(msg)
+            .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<UUID>')
+            .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '<IP>')
+            .replace(/\b\d+(?:\.\d+)?(ms|us|ns|s|kb|mb|gb)?\b/gi, (_m, u) => (u ? `<N>${u.toLowerCase()}` : '<N>'))
+            .trim();
+        }
+
+        function analyze() {
+          statsRow.textContent = '';
+          outBox.textContent = '';
+          const lines = logIn.value.split(/\r?\n/).filter((l) => l.trim());
+          let errs = 0;
+          let warns = 0;
+          const latencies = [];
+          const groups = new Map();
+          for (const line of lines) {
+            let level = 'info';
+            let msg = line;
+            let lat;
+            try {
+              const obj = JSON.parse(line);
+              if (obj && typeof obj === 'object') {
+                level = String(obj.level || 'info').toLowerCase();
+                msg = String(obj.msg || obj.message || obj.error || line);
+                if (typeof obj.latencyMs === 'number') lat = obj.latencyMs;
+                else if (typeof obj.durationMs === 'number') lat = obj.durationMs;
+              }
+            } catch {
+              if (/\b(?:error|fatal|err)\b/i.test(line)) level = 'error';
+              else if (/\bwarn/i.test(line)) level = 'warn';
+            }
+            if (typeof lat === 'number') latencies.push(lat);
+            if (level === 'error' || level === 'fatal') {
+              errs++;
+              const k = fp(msg);
+              groups.set(k, (groups.get(k) || 0) + 1);
+            } else if (level === 'warn' || level === 'warning') {
+              warns++;
+            }
+          }
+          latencies.sort((a, b) => a - b);
+          const p95 = latencies.length ? latencies[Math.min(latencies.length - 1, Math.ceil(latencies.length * 0.95) - 1)] : null;
+          statsRow.appendChild(h('span', { class: 'badge badge-subtle' }, `${lines.length} lines`));
+          statsRow.appendChild(h('span', { class: errs ? 'badge badge-err' : 'badge badge-ok' }, `${errs} errors`));
+          statsRow.appendChild(h('span', { class: 'badge badge-warn' }, `${warns} warns`));
+          if (p95 !== null) statsRow.appendChild(h('span', { class: 'badge badge-info' }, `P95 ${p95}ms`));
+
+          if (!groups.size) {
+            outBox.appendChild(h('div', { class: 'finding pass' }, 'No errors detected in logs.'));
+          } else {
+            Array.from(groups.entries())
+              .sort((a, b) => b[1] - a[1])
+              .forEach(([k, c]) => {
+                outBox.appendChild(h('div', { class: 'finding fail' }, `${c}x  ${k}`));
+              });
+          }
+        }
+        logIn.addEventListener('input', analyze);
+        analyze();
+
+        root.appendChild(
+          h(
+            'div',
+            { class: 'grid-2' },
+            h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Paste NDJSON / App Logs'), logIn),
+            h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Deduplicated Error Fingerprints'), statsRow, outBox),
+          ),
+        );
+      },
+    },
+    {
       id: 'local-mode',
       group: 'Unlock Local Server',
       icon: '⚡',

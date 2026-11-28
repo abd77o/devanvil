@@ -1,84 +1,84 @@
-# DevAnvil Community Launch Kit
+# DevAnvil v2.0 Community Launch Kit
 
-Ready-to-use launch templates for sharing **DevAnvil** with the developer community (Hacker News, Reddit, X/Twitter, Dev.to, and npm).
+Ready-to-use launch templates for sharing **DevAnvil v2.0 — The Sovereign Developer Platform** with the developer community (Hacker News, Reddit, X/Twitter, Dev.to, npm & Homebrew).
 
 ---
 
-## 1. Before You Launch (5-Minute Checklist)
-1. **Enable GitHub Actions CI**: Copy `docs/github-actions-ci.yml` to `.github/workflows/ci.yml` via GitHub's web UI so green CI checks appear on every commit & PR.
-2. **Publish to npm** (unlocks instant `npx devanvil`):
+## 1. Pre-Launch Checklist
+1. **Enable GitHub Actions CI & Release Workflows**: Copy `docs/github-actions-ci.yml` -> `.github/workflows/ci.yml` and `docs/github-actions-release.yml` -> `.github/workflows/release.yml` (via GitHub UI or with a PAT that includes the `workflow` scope).
+2. **Publish to npm** (`devanvil@2.0.0`, `176 kB`, 0 runtime deps):
    ```bash
    npm login
-   npm publish
+   npm publish --access public
    ```
-3. **Record a 20-second screen capture** showing: `⌘K` jump -> OpenAPI YAML -> "Mount All -> Live Mock" -> Secret Scanner 1-click Redact -> Live SSE Webhook capture. Embed the `.gif`/`.mp4` right below the banner in `README.md`.
+3. **Homebrew Tap** (optional): Publish `docs/homebrew/devanvil.rb` to `abd77o/homebrew-tap` so macOS/Linux users can run `brew install abd77o/tap/devanvil`.
+4. **Live Playground**: Verify `https://abd77o.github.io/devanvil/` loads all browser studios including **SQL EXPLAIN Visualizer** and **Log Analyzer**.
 
 ---
 
 ## 2. Hacker News (`Show HN`)
 
 **Title:**
-> Show HN: DevAnvil – Zero-dependency offline developer studio (OpenAPI-to-Mock, SSE Webhooks, Secret Guard, CLI)
+> Show HN: DevAnvil v2.0 – 17 offline dev studios, 14 MCP tools, k6-lite load bench & SQL EXPLAIN visualizer in 176 kB with 0 runtime deps
 
 **Maker Comment:**
-> Hi HN! I built DevAnvil because I kept opening 12 sketchy ad-filled web tools every day to decode JWTs, convert YAML/JSON, debug regexes, redact secrets before pasting logs into LLMs, and spin up quick API mocks.
+> Hi HN! I built DevAnvil because modern dev workflows force us to juggle 12 separate tools—cloud API clients requiring logins, ad-filled JWT/JSON/SQL sites, separate load testers, log parsers, and secret scanners.
 >
-> Existing open-source collections are mostly static frontend pages—they can't bypass CORS, can't run a real Mock API server, can't catch live webhooks over SSE, and can't be piped in the CLI.
+> **DevAnvil v2.0** packs **17 local studios + a pipeable CLI + a 14-tool AI Agent MCP Server (`devanvil mcp`)** into one **176 kB** Node.js 20+ package with **zero runtime npm dependencies** (`"dependencies": {}`):
+> - **HTTP Load Benchmarker (`devanvil load`)**: Concurrent RPS, throughput, P50/P90/P95/P99, 6-bucket histogram & Baseline Regression Diff—SSRF/DNS-pinning guarded.
+> - **PostgreSQL & SQLite `EXPLAIN ANALYZE` Visualizer (`devanvil explain` + MCP tool #13)**: Exclusive node heat tree + automated detection of Seq Scans, Disk Sorts, and 10x+ Cardinality Drift (~125k plans/sec).
+> - **Structured Log Analyzer (`devanvil logs` + MCP tool #14)**: NDJSON/app log error fingerprinting (normalizing UUIDs/IPs/durations), P95 latency & leaked secret detection.
+> - **Zero-Trust Local Plugin Engine (`~/.devanvil/plugins`)**: Executes custom plugins inside isolated `node:worker_threads` + no-codegen `node:vm` (primitive-only JSON boundaries preventing `constructor.constructor` escapes, 48MB heap cap, hard terminate on 500ms timeout) with an in-browser code editor.
+> - **Git-Native API Workspaces (`devanvil.json`) + Chained Collection Runner (`devanvil run --junit`)**: `{{env.VAR}}`, gitignored `devanvil.local.json`, AES-256-GCM `.anvil` bundles, Postman/HAR/`.http` import, and JSONPath/header Request Chaining.
+> - **TLS/X.509 Inspector, GraphQL Studio, RFC 6455 WebSocket Probe, OpenAPI -> Live Mock Server, SSE Webhooks, and `--staged` SARIF Secret Guard.**
 >
-> So I engineered DevAnvil with **0 runtime npm dependencies** (`"dependencies": {}`), purely on Node.js 20+ built-ins (`node:http`, `node:crypto`, `node:zlib`, `node:vm`, `node:test`):
-> - **OpenAPI 3.x / Swagger -> Live Mock Server** in one click or `devanvil openapi spec.yaml --serve`
-> - **CORS-free API Studio** + live **SSE Webhook Catcher** with 1-click replay
-> - **Offline Secret Scanner & 1-Click Redactor** (18 provider rules + Shannon entropy) + `.env` drift validator
-> - **LLM Token & Context Budget Estimator** + Context Compactor
-> - **JWT Sign/Verify (HS/RS/ES)**, **AES-256-GCM**, **Regex + ReDoS VM timeout sandbox**, **Semantic JSON Diff**, **31-op Composable Pipelines**, **Cron/CIDR/Chmod/WCAG**
->
-> Security was a first-class constraint: SSRF + DNS-pinning guard on the proxy, strict `script-src 'self'` CSP (zero `innerHTML`, zero CDNs), null-prototype parsers against prototype pollution, Slowloris timeouts, and a dedicated adversarial test suite (`tests/security.test.ts`).
->
-> Repo: https://github.com/abd77o/devanvil — would love your feedback, security critiques, and ideas for v1.2!
+> Live zero-install browser demo: https://abd77o.github.io/devanvil/
+> Repo: https://github.com/abd77o/devanvil — would love security reviews, feedback, and ideas!
 
 ---
 
-## 3. Reddit (`r/selfhosted`, `r/programming`, `r/node`, `r/webdev`)
+## 3. Reddit (`r/selfhosted`, `r/programming`, `r/node`, `r/devops`)
 
 **Title:**
-> I built DevAnvil: a 100% offline, zero-runtime-dependency developer studio & CLI (OpenAPI->Mock, Live SSE Webhooks, Secret Redactor, JWT, Regex/ReDoS, LLM Token Studio)
+> DevAnvil v2.0: 17 offline developer studios + 14-tool MCP server + k6-lite load bench + SQL EXPLAIN visualizer + Zero-Trust Worker plugins (0 runtime deps, 176 kB)
 
-**Highlights to include:**
-- Runs with `docker compose up -d` (`read_only: true`, `cap_drop: ALL`, ~45MB RAM) or bare Node 20+.
-- Zero telemetry, zero cloud login, zero external CDNs.
-- Highlight the measured `npm run bench` numbers (280k UUIDv7/s, 54k secret scans/s, 42k JWT verifies/s, 11k OpenAPI parses/s).
+**Key Talking Points:**
+- Zero telemetry, zero cloud login, zero external CDNs, `read_only: true` Docker image (~49MB RSS).
+- Dedicated adversarial security suite (`npm test`): SSRF/DNS-pinning, ReDoS VM timeout, Worker+VM plugin escape tests (`constructor.constructor`), prototype pollution, JWT alg confusion, strict CSP.
+- Reproducible benchmarks (`npm run bench`): 272k UUIDv7/s, 125k SQL EXPLAIN analyses/s, 52k secret scans/s, 47k MCP calls/s.
 
 ---
 
 ## 4. X / Twitter Launch Thread (4 Posts)
 
 **Post 1:**
-> Stop pasting JWTs, `.env` files, and API keys into random websites.
+> Stop pasting production JWTs, `.env` secrets, SQL query plans, and server logs into random websites.
 >
-> Meet **DevAnvil v1.1** — an open-source, 100% offline developer studio + CLI with **ZERO runtime npm dependencies**.
+> **DevAnvil v2.0** is open-source, 100% offline, and has **ZERO runtime npm dependencies**.
 >
-> 13 studios in one local binary. MIT licensed.
+> 17 studios · 14 AI Agent MCP tools · 176 kB · MIT.
 > https://github.com/abd77o/devanvil
 
 **Post 2:**
-> My favorite feature: **1-command OpenAPI -> Live Mock Server**.
->
-> `devanvil openapi api.yaml --serve`
->
-> Parses OpenAPI 3.x / Swagger YAML or JSON, resolves `$ref` schemas, synthesizes realistic JSON + `{{param.id}}` templates, and mounts every endpoint live at `/mock/*` in <1ms.
+> New in v2.0:
+> - `devanvil load` — Concurrent HTTP Load Bench (RPS, P95/P99, Histogram + Baseline Diff)
+> - `devanvil explain` — Postgres & SQLite EXPLAIN ANALYZE bottleneck visualizer
+> - `devanvil logs` — NDJSON error fingerprinting + leaked secret count
+> - `devanvil plugins` — Zero-Trust Worker + VM sandboxed plugins
 
 **Post 3:**
-> Before pasting logs or configs into Slack or an LLM, drop them into **Secret & `.env` Guard**:
-> - Scans 18 provider patterns + Shannon entropy locally (54k scans/sec)
-> - 1-click redacts every secret to `[REDACTED:...]`
-> - Works as a CI gate: `devanvil scan .env`
+> Give Claude Code, Cursor, or Windsurf **14 deterministic offline tools** in 1 line:
+>
+> `devanvil mcp`
+>
+> Secret scanning, `.env` drift, SQL EXPLAIN analysis, Log fingerprinting, X.509 cert inspection, OpenAPI->Mock, JWT audit, ReDoS-safe Regex & more—zero cloud calls.
 
 **Post 4:**
-> Security-first by default:
-> - `dependencies: {}` (0 runtime supply-chain risk)
-> - SSRF + DNS-pinning proxy guard
-> - Strict CSP & zero `innerHTML`
-> - ReDoS static analyzer + 250ms `node:vm` timeout
-> - 29 automated unit, adversarial security, SSE & CLI tests
+> Engineered for security & speed:
+> - `"dependencies": {}` (zero supply-chain bloat)
+> - `node:worker_threads` + no-codegen VM plugin isolation
+> - Strict CSP (`0` `innerHTML`, `0` inline scripts)
+> - SSRF + DNS-pinning on Proxy/Load/TLS/WebSocket
+> - 45 automated & adversarial security tests
 >
-> Star & try it: https://github.com/abd77o/devanvil
+> Try live in your browser: https://abd77o.github.io/devanvil/

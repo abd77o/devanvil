@@ -10,3 +10,4 @@ Thumbs.db
 *.local
 *.local.json
 *.anvil
+sea-build/

@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vm from 'node:vm';
+import { Worker } from 'node:worker_threads';
 import { safeJsonParse } from '../core/security.js';
 
 export interface DevAnvilPluginManifest {
@@ -22,22 +23,71 @@ export interface PluginRunResult {
   pluginId: string;
   output: string;
   durationMs: number;
+  isolation: 'worker_threads+vm' | 'vm';
 }
 
 const VALID_PLUGIN_ID = /^[a-z0-9][a-z0-9-_]{1,48}$/;
 const MAX_PLUGIN_CODE_BYTES = 128 * 1024;
 const PLUGIN_TIMEOUT_MS = 500;
+const WORKER_KILL_BUFFER_MS = 250;
 
 export function getDefaultPluginsDir(): string {
   return path.join(os.homedir(), '.devanvil', 'plugins');
 }
 
 /**
- * Zero-Trust Local Plugin Loader & VM Sandbox.
- * Plugins live under `~/.devanvil/plugins/<id>/` with a `plugin.json` manifest and a pure
- * JS `handler.js` defining `function transform(input, options) { ... }`.
- * Execution runs inside an isolated `node:vm` context with NO `require`, NO `process`,
- * NO `fs`, NO network access, and a strict 500ms CPU timeout.
+ * Builds the wrapped plugin script using JSON-encoded string boundaries so NO host-realm
+ * objects (and therefore NO host Function constructor) ever cross into the sandbox context.
+ */
+function buildSandboxedScript(code: string, inputJson: string, optionsJson: string): string {
+  return `
+    "use strict";
+    const __input = JSON.parse(${JSON.stringify(inputJson)});
+    const __options = JSON.parse(${JSON.stringify(optionsJson)});
+    ${code}
+    if (typeof transform !== 'function') {
+      throw new Error('Plugin handler must define function transform(input, options)');
+    }
+    const __out = transform(__input, __options);
+    typeof __out === 'string' ? __out : JSON.stringify(__out, null, 2);
+  `;
+}
+
+/**
+ * Worker script executed inside an isolated node:worker_threads instance with empty env
+ * and capped V8 heap limits, running user plugin code inside a no-codegen node:vm context.
+ */
+const WORKER_RUNNER_CODE = `
+  'use strict';
+  const { parentPort, workerData } = require('node:worker_threads');
+  const vm = require('node:vm');
+  try {
+    const sandbox = Object.create(null);
+    const ctx = vm.createContext(sandbox, {
+      codeGeneration: { strings: false, wasm: false },
+    });
+    const script = new vm.Script(workerData.wrapped, {
+      filename: 'devanvil-plugin:' + workerData.pluginId,
+    });
+    const result = script.runInContext(ctx, { timeout: workerData.timeoutMs });
+    parentPort.postMessage({ ok: true, output: String(result ?? '') });
+  } catch (err) {
+    parentPort.postMessage({
+      ok: false,
+      error: err && typeof err.message === 'string' ? err.message : String(err),
+    });
+  }
+`;
+
+/**
+ * Zero-Trust Local Plugin Loader & Hardened Sandbox.
+ *
+ * Defense-in-depth guarantees:
+ * 1. Only primitive strings cross the host -> sandbox boundary (no host prototypes / Function constructor).
+ * 2. `codeGeneration: { strings: false, wasm: false }` blocks `eval`, `new Function`, and `constructor.constructor(...)`.
+ * 3. `runPluginAsync` executes inside an isolated `node:worker_threads` Worker with empty `env`,
+ *    48 MB heap cap, and hard `worker.terminate()` on timeout so runaway plugins cannot freeze the HTTP server.
+ * 4. Strict plugin ID regex and realpath confinement prevent path traversal and symlink escapes.
  */
 export class PluginLoader {
   private readonly pluginsDir: string;
@@ -48,6 +98,28 @@ export class PluginLoader {
 
   public getPluginsDir(): string {
     return this.pluginsDir;
+  }
+
+  private resolveSafePlugin(pluginId: string): { plugin: LoadedPluginSummary; codePath: string } {
+    if (!VALID_PLUGIN_ID.test(pluginId)) {
+      throw new Error(`Invalid plugin id "${pluginId}"`);
+    }
+    const plugin = this.listPlugins().find((p) => p.id === pluginId);
+    if (!plugin) {
+      throw new Error(`Plugin "${pluginId}" not found in ${this.pluginsDir}`);
+    }
+    const codePath = path.resolve(plugin.dirPath, plugin.entry);
+    if (!codePath.startsWith(`${plugin.dirPath}${path.sep}`)) {
+      throw new Error('Blocked plugin entry path escape');
+    }
+    const lstat = fs.lstatSync(codePath);
+    if (lstat.isSymbolicLink() || !lstat.isFile()) {
+      throw new Error('Plugin entry must be a regular non-symlink file');
+    }
+    if (lstat.size > MAX_PLUGIN_CODE_BYTES) {
+      throw new Error(`Plugin code exceeds ${MAX_PLUGIN_CODE_BYTES} byte safety limit`);
+    }
+    return { plugin, codePath };
   }
 
   public listPlugins(): LoadedPluginSummary[] {
@@ -73,6 +145,7 @@ export class PluginLoader {
         if (entryFile.includes('..') || path.isAbsolute(entryFile)) continue;
         const resolvedEntry = path.resolve(dirPath, entryFile);
         if (!resolvedEntry.startsWith(`${dirPath}${path.sep}`) || !fs.existsSync(resolvedEntry)) continue;
+        if (fs.lstatSync(resolvedEntry).isSymbolicLink()) continue;
 
         loaded.push({
           id,
@@ -91,50 +164,138 @@ export class PluginLoader {
     return loaded.sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  public runPlugin(pluginId: string, input: string, options: Record<string, unknown> = {}): PluginRunResult {
+  public readPluginSource(pluginId: string): { plugin: LoadedPluginSummary; code: string } {
+    const { plugin, codePath } = this.resolveSafePlugin(pluginId);
+    return {
+      plugin,
+      code: fs.readFileSync(codePath, 'utf8'),
+    };
+  }
+
+  public savePluginSource(pluginId: string, code: string): { plugin: LoadedPluginSummary; bytes: number } {
+    const { plugin, codePath } = this.resolveSafePlugin(pluginId);
+    const buf = Buffer.from(code, 'utf8');
+    if (buf.byteLength > MAX_PLUGIN_CODE_BYTES) {
+      throw new Error(`Plugin code exceeds ${MAX_PLUGIN_CODE_BYTES} byte safety limit`);
+    }
+    fs.writeFileSync(codePath, buf);
+    return { plugin, bytes: buf.byteLength };
+  }
+
+  public deletePlugin(pluginId: string): boolean {
     if (!VALID_PLUGIN_ID.test(pluginId)) {
       throw new Error(`Invalid plugin id "${pluginId}"`);
     }
     const plugin = this.listPlugins().find((p) => p.id === pluginId);
-    if (!plugin) {
-      throw new Error(`Plugin "${pluginId}" not found in ${this.pluginsDir}`);
+    if (!plugin) return false;
+    const resolvedDir = path.resolve(plugin.dirPath);
+    if (!resolvedDir.startsWith(`${this.pluginsDir}${path.sep}`)) {
+      throw new Error('Blocked plugin deletion outside plugins directory');
     }
-    const codePath = path.resolve(plugin.dirPath, plugin.entry);
-    const stat = fs.statSync(codePath);
-    if (stat.size > MAX_PLUGIN_CODE_BYTES) {
-      throw new Error(`Plugin code exceeds ${MAX_PLUGIN_CODE_BYTES} byte safety limit`);
-    }
-    const code = fs.readFileSync(codePath, 'utf8');
+    fs.rmSync(resolvedDir, { recursive: true, force: true });
+    return true;
+  }
 
-    // Strictly isolated sandbox — NO require, NO fs, NO process, NO network, NO codegen from strings
+  /**
+   * Synchronous VM sandbox execution (ideal for CLI & single-shot scripts).
+   * Uses primitive-only JSON boundaries + `codeGeneration: { strings: false, wasm: false }`.
+   */
+  public runPlugin(pluginId: string, input: string, options: Record<string, unknown> = {}): PluginRunResult {
+    const { plugin, codePath } = this.resolveSafePlugin(pluginId);
+    const code = fs.readFileSync(codePath, 'utf8');
+    const wrapped = buildSandboxedScript(code, JSON.stringify(String(input)), JSON.stringify(options ?? {}));
+
     const sandbox = Object.create(null) as Record<string, unknown>;
-    sandbox.__input = input;
-    sandbox.__options = JSON.parse(JSON.stringify(options));
-    sandbox.__result = '';
     const ctx = vm.createContext(sandbox, {
       codeGeneration: { strings: false, wasm: false },
     });
 
-    const wrapped = `
-      "use strict";
-      ${code}
-      if (typeof transform !== 'function') {
-        throw new Error('Plugin handler must define function transform(input, options)');
-      }
-      const __out = transform(__input, __options);
-      __result = typeof __out === 'string' ? __out : JSON.stringify(__out, null, 2);
-    `;
-
     const t0 = performance.now();
     const script = new vm.Script(wrapped, { filename: `devanvil-plugin:${plugin.id}` });
-    script.runInContext(ctx, { timeout: PLUGIN_TIMEOUT_MS });
+    const out = script.runInContext(ctx, { timeout: PLUGIN_TIMEOUT_MS });
     const durationMs = Math.round((performance.now() - t0) * 10) / 10;
 
     return {
       pluginId: plugin.id,
-      output: String(sandbox.__result ?? ''),
+      output: String(out ?? ''),
       durationMs,
+      isolation: 'vm',
     };
+  }
+
+  /**
+   * Asynchronous hardened Worker Thread + VM sandbox execution (used by HTTP Server).
+   * Guarantees non-blocking event loop, empty worker env, capped V8 heap, and hard terminate on timeout.
+   */
+  public async runPluginAsync(
+    pluginId: string,
+    input: string,
+    options: Record<string, unknown> = {},
+    timeoutMs: number = PLUGIN_TIMEOUT_MS,
+  ): Promise<PluginRunResult> {
+    const { plugin, codePath } = this.resolveSafePlugin(pluginId);
+    const code = fs.readFileSync(codePath, 'utf8');
+    const cappedTimeout = Math.min(Math.max(Math.trunc(timeoutMs), 50), 2000);
+    const wrapped = buildSandboxedScript(code, JSON.stringify(String(input)), JSON.stringify(options ?? {}));
+    const t0 = performance.now();
+
+    return new Promise<PluginRunResult>((resolve, reject) => {
+      let settled = false;
+      const worker = new Worker(WORKER_RUNNER_CODE, {
+        eval: true,
+        env: {},
+        workerData: {
+          pluginId: plugin.id,
+          wrapped,
+          timeoutMs: cappedTimeout,
+        },
+        resourceLimits: {
+          maxOldGenerationSizeMb: 48,
+          maxYoungGenerationSizeMb: 16,
+          codeRangeSizeMb: 16,
+        },
+      });
+
+      const killTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        void worker.terminate();
+        reject(new Error(`Plugin "${plugin.id}" timed out after ${cappedTimeout}ms and was terminated`));
+      }, cappedTimeout + WORKER_KILL_BUFFER_MS);
+      killTimer.unref();
+
+      worker.once('message', (msg: { ok: boolean; output?: string; error?: string }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        void worker.terminate();
+        if (!msg.ok) {
+          reject(new Error(msg.error || 'Plugin execution failed'));
+          return;
+        }
+        resolve({
+          pluginId: plugin.id,
+          output: String(msg.output ?? ''),
+          durationMs: Math.round((performance.now() - t0) * 10) / 10,
+          isolation: 'worker_threads+vm',
+        });
+      });
+
+      worker.once('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        void worker.terminate();
+        reject(err);
+      });
+
+      worker.once('exit', (exitCode) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        reject(new Error(`Plugin worker exited unexpectedly (code ${exitCode})`));
+      });
+    });
   }
 
   public scaffoldPlugin(rawId: string): { dirPath: string; manifestPath: string; handlerPath: string } {
@@ -159,7 +320,7 @@ export class PluginLoader {
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
     fs.writeFileSync(
       handlerPath,
-      `// Runs inside DevAnvil's Zero-Trust VM Sandbox (no fs/process/network, 500ms CPU cap)\nfunction transform(input, options) {\n  const lines = String(input).split(/\\r?\\n/).filter(Boolean);\n  return {\n    plugin: ${JSON.stringify(id)},\n    lineCount: lines.length,\n    charCount: String(input).length,\n    preview: lines.slice(0, 5),\n    options,\n  };\n}\n`,
+      `// Runs inside DevAnvil's Zero-Trust Worker + VM Sandbox (no fs/process/network/eval, 500ms CPU cap)\nfunction transform(input, options) {\n  const lines = String(input).split(/\\r?\\n/).filter(Boolean);\n  return {\n    plugin: ${JSON.stringify(id)},\n    lineCount: lines.length,\n    charCount: String(input).length,\n    preview: lines.slice(0, 5),\n    options,\n  };\n}\n`,
       'utf8',
     );
     return { dirPath, manifestPath, handlerPath };

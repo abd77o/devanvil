@@ -372,10 +372,48 @@ export class WorkspaceStore {
       headers: sanitizeVarMap(request.headers),
       body: request.body,
       notes: request.notes,
+      ...(Array.isArray(request.assertions) && request.assertions.length ? { assertions: request.assertions } : {}),
+      ...(Array.isArray(request.extract) && request.extract.length ? { extract: request.extract } : {}),
     };
     col.requests.unshift(saved);
     this.touchAndPersist();
     return saved;
+  }
+
+  public updateRequestInCollection(
+    collectionId: string,
+    requestId: string,
+    patch: Partial<Omit<SavedApiRequest, 'id'>>,
+  ): SavedApiRequest {
+    const col = this.data.collections.find((c) => c.id === collectionId);
+    if (!col) throw new Error(`Collection "${collectionId}" not found`);
+    const existing = col.requests.find((r) => r.id === requestId);
+    if (!existing) throw new Error(`Request "${requestId}" not found in collection "${collectionId}"`);
+
+    if (typeof patch.name === 'string' && patch.name.trim()) existing.name = patch.name.trim();
+    if (typeof patch.method === 'string' && patch.method.trim()) existing.method = patch.method.trim().toUpperCase();
+    if (typeof patch.url === 'string' && patch.url.trim()) existing.url = patch.url.trim();
+    if (patch.headers && typeof patch.headers === 'object') existing.headers = sanitizeVarMap(patch.headers);
+    if (typeof patch.body === 'string') existing.body = patch.body;
+    if (typeof patch.notes === 'string') existing.notes = patch.notes;
+    if (Array.isArray(patch.assertions)) {
+      existing.assertions = patch.assertions.length ? patch.assertions : undefined;
+    }
+    if (Array.isArray(patch.extract)) {
+      existing.extract = patch.extract.length ? patch.extract : undefined;
+    }
+    this.touchAndPersist();
+    return existing;
+  }
+
+  public deleteRequestFromCollection(collectionId: string, requestId: string): boolean {
+    const col = this.data.collections.find((c) => c.id === collectionId);
+    if (!col) return false;
+    const idx = col.requests.findIndex((r) => r.id === requestId);
+    if (idx === -1) return false;
+    col.requests.splice(idx, 1);
+    this.touchAndPersist();
+    return true;
   }
 
   public deleteCollection(id: string): boolean {

@@ -12,7 +12,7 @@
 
 [![Node.js 20+](https://img.shields.io/badge/node-%3E%3D20.0.0-339933?style=flat-square)](https://nodejs.org)
 [![TypeScript Strict](https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square)](tsconfig.json)
-[![Tests Passing](https://img.shields.io/badge/tests-44%2F44%20passing-10b981?style=flat-square)](tests/)
+[![Tests Passing](https://img.shields.io/badge/tests-45%2F45%20passing-10b981?style=flat-square)](tests/)
 [![MCP Server](https://img.shields.io/badge/MCP_Server-14_Offline_Tools-38bdf8?style=flat-square)](#ai-agent-mcp-server)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Offline First](https://img.shields.io/badge/privacy-100%25%20offline%20%7C%200%20telemetry-0f172a?style=flat-square)](SECURITY.md)
@@ -246,7 +246,7 @@ See [docs/architecture.md](docs/architecture.md) for full details.
 
 ## Security by Design
 
-Verified continuously by our dedicated adversarial security & integration test suite (`tests/` — **44/44 tests passing**). Full threat model in [SECURITY.md](SECURITY.md).
+Verified continuously by our dedicated adversarial security & integration test suite (`tests/` — **45/45 tests passing**). Full threat model in [SECURITY.md](SECURITY.md).
 
 - **Zero Runtime Dependencies (`"dependencies": {}`)**: `npm audit` reports **0 vulnerabilities** and zero transitive supply-chain surface.
 - **SSRF & DNS-Rebinding Guard**: Blocks loopback, RFC1918, `169.254.169.254` (Cloud IMDS), CGNAT, NAT64, IPv4-mapped IPv6, and non-HTTP schemes by default; pins validated IPs on sockets; strips `Authorization`/`Cookie` on cross-origin redirects.

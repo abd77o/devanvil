@@ -16,7 +16,12 @@ All notable changes to **DevAnvil** are documented in this file.
   - Added Node.js Single Executable Application builder (`scripts/build-sea.mjs` / `npm run build:sea`).
   - Added drop-in composite GitHub Action (`docs/github-action/action.yml`) for zero-dep Secret SARIF, `.env` drift, and Collection Runner CI checks.
   - Synced GitHub Pages Live Playground (`docs/`) with an interactive **SQL EXPLAIN Visualizer** (`v2.0`).
-- **Verification**: **44 / 44 tests passing** (including adversarial VM sandbox escape & infinite-loop abort tests), `175.9 kB` packed npm tarball, `0` runtime dependencies.
+- **Hardening & Refactoring**:
+  - Upgraded the Plugin Sandbox (`src/server/plugin-loader.ts`) to **`node:worker_threads` + no-codegen `node:vm`** with primitive-only JSON boundaries (blocking `constructor.constructor` prototype escapes, empty worker `env`, 48MB heap cap, hard `worker.terminate()` on timeout so runaway plugins never stall the server) plus full CRUD (`GET/PUT /api/plugins/:id/source`, `DELETE /api/plugins/:id`) and an in-browser code editor in Studio #17.
+  - Refactored `src/server/app.ts` into modular routers (`src/server/http-utils.ts`, `src/server/routes/{network,workspace,tools}-routes.ts`) with embedded **Node.js SEA** asset loading support.
+  - Added Visual Assertions & Request Chaining Builder + Copy JUnit XML in Studio #2 (`tools-v12.js`), Load Test **Baseline Regression Diff** in Studio #16 (`tools-v20.js`), and browser **Log Analyzer** in `docs/playground.js`.
+  - Upgraded `scripts/build-sea.mjs` with a zero-dependency CommonJS single-file packager (`sea-build/devanvil-bundle.cjs`) embedding all 13 UI assets into `sea-build/devanvil-sea.blob`, plus ready-to-enable CI/Release workflows (`docs/github-actions-ci.yml`, `docs/github-actions-release.yml`) and Homebrew Formula (`docs/homebrew/devanvil.rb`).
+- **Verification**: **45 / 45 tests passing** (including adversarial Worker+VM `constructor.constructor` escape tests, non-blocking event-loop concurrency proof, Plugin/Request Rules CRUD & CLI v2.0 E2E), `0` runtime dependencies.
 
 ## [1.3.0] - 2026-11-28
 
