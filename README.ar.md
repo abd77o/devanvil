@@ -2,16 +2,20 @@
 
 [English](README.md) · **العربية**
 
-<img src="docs/banner.svg" alt="DevAnvil — استوديو مطورين محلي بالكامل بدون أي مكتبات خارجية" width="100%" />
+<img src="docs/hero-banner.png" alt="DevAnvil — استوديو مطورين محلي بالكامل بدون أي مكتبات خارجية" width="100%" />
 
 <br />
 
-[![جرّب النسخة التفاعلية](https://img.shields.io/badge/Live_Playground-جرّب_مباشرة_في_المتصفح-f59e0b?style=for-the-badge)](https://abd77o.github.io/devanvil/)
+[![Live Playground](https://img.shields.io/badge/Live_Playground-Try_in_Browser-f59e0b?style=for-the-badge)](https://abd77o.github.io/devanvil/)
 [![Zero Runtime Deps](https://img.shields.io/badge/Runtime_Deps-0-10b981?style=for-the-badge)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
 **توقّف عن لصق الـ JWT ومفاتيح `.env` وملفات OpenAPI وسجلات الإنتاج في مواقع مليئة بالإعلانات والتتبع.**  
 **DevAnvil** هو استوديو مطورين محلي **أوفلاين 100%** مع **صفر مكتبات تشغيل خارجية (`0 dependencies`)**، يجمع **13 أداة احترافية** في واجهة ويب سريعة + أداة سطر أوامر (CLI) + مكتبة TypeScript SDK.
+
+<br />
+
+<img src="docs/demo.gif" alt="استعراض متحرك لأداة DevAnvil" width="92%" />
 
 </div>
 
@@ -42,6 +46,25 @@ docker compose up -d
 
 ---
 
+## لقطات من استوديوهات DevAnvil
+
+### تحويل OpenAPI إلى Live Mock Server بضغطة زر
+<div align="center">
+  <img src="docs/studio-openapi.png" alt="استوديو OpenAPI إلى Live Mock في DevAnvil" width="100%" />
+</div>
+
+### فاحص الأسرار وملفات `.env` أوفلاين + إخفاء فوري
+<div align="center">
+  <img src="docs/studio-secrets.png" alt="استوديو فحص وإخفاء الأسرار في DevAnvil" width="100%" />
+</div>
+
+### استوديو حساب توكنز وتكلفة نماذج الذكاء الاصطناعي (LLM)
+<div align="center">
+  <img src="docs/studio-llm.png" alt="استوديو توكنز وتكلفة نماذج الذكاء الاصطناعي" width="100%" />
+</div>
+
+---
+
 ## الـ 13 استوديو المدمجة
 
 1. **OpenAPI -> Mock Server**: الصق أي ملف OpenAPI 3.x / Swagger (YAML أو JSON) وحوّله بضغطة زر إلى سيرفر Mock حقيقي يعمل على `/mock/*` — أو من الطرفية بـ `devanvil openapi spec.yaml --serve`.
@@ -60,7 +83,12 @@ docker compose up -d
 
 ---
 
-## الأمان والأداء
+## المعمارية والأمان والأداء
+
+<div align="center">
+  <img src="docs/architecture.png" alt="معمارية DevAnvil المكونة من 4 طبقات" width="100%" />
+</div>
+
 - **صفر مكتبات خارجية (`dependencies: {}`)** و **0 ثغرات** في `npm audit`.
 - **حماية SSRF + DNS Pinning**، **Strict CSP بدون أي `innerHTML`**، حماية **Prototype Pollution**، وحماية **Slowloris** و **ReDoS**.
 - **29/29 اختبار آلي ناجح** تشمل اختبارات اختراق أمني وتكامل SSE و CLI.
@@ -68,6 +96,10 @@ docker compose up -d
 
 ---
 
-إذا أعجبتك الأداة، لا تنسَ دعم المشروع بـ **نجمة (Star ⭐)** على GitHub ومشاركته مع فريقك!
+<div align="center">
+  <img src="docs/logo.png" alt="شعار DevAnvil الرسمي" width="84" />
+  <br />
+  إذا أعجبتك الأداة، لا تنسَ دعم المشروع بـ <strong>نجمة (Star ★)</strong> على GitHub ومشاركته مع فريقك!
+</div>
 
 </div>

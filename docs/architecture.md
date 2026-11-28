@@ -1,7 +1,7 @@
 # DevAnvil Architecture
 
 <div align="center">
-  <img src="architecture.svg" alt="DevAnvil 4-Layer Architecture" width="100%" />
+  <img src="architecture.png" alt="DevAnvil Clean 4-Layer Architecture" width="100%" />
 </div>
 
 DevAnvil is structured into four strictly separated layers so every engine powers the **Web Studio**, **Pipeable CLI**, and **TypeScript ESM SDK** from one single source of truth.

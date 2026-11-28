@@ -2,16 +2,16 @@
 
 **English** · [العربية](README.ar.md)
 
-<img src="docs/banner.svg" alt="DevAnvil v1.1 — Local-First Zero-Dependency Developer Studio & CLI" width="100%" />
+<img src="docs/hero-banner.png" alt="DevAnvil — Zero-Dependency Local Developer Studio & CLI" width="100%" />
 
 <br />
 
-[![Live Playground](https://img.shields.io/badge/Live_Playground-Try_in_Browser-f59e0b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://abd77o.github.io/devanvil/)
+[![Live Playground](https://img.shields.io/badge/Live_Playground-Try_in_Browser-f59e0b?style=for-the-badge)](https://abd77o.github.io/devanvil/)
 [![GitHub Release](https://img.shields.io/github/v/release/abd77o/devanvil?style=for-the-badge&color=10b981)](https://github.com/abd77o/devanvil/releases)
 [![Zero Runtime Deps](https://img.shields.io/badge/Runtime_Deps-0-10b981?style=for-the-badge)](package.json)
 
-[![Node.js 20+](https://img.shields.io/badge/node-%3E%3D20.0.0-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
-[![TypeScript Strict](https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
+[![Node.js 20+](https://img.shields.io/badge/node-%3E%3D20.0.0-339933?style=flat-square)](https://nodejs.org)
+[![TypeScript Strict](https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square)](tsconfig.json)
 [![Tests Passing](https://img.shields.io/badge/tests-29%2F29%20passing-10b981?style=flat-square)](tests/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Offline First](https://img.shields.io/badge/privacy-100%25%20offline%20%7C%200%20telemetry-0f172a?style=flat-square)](SECURITY.md)
@@ -19,7 +19,7 @@
 **Stop pasting production JWTs, `.env` secrets, OpenAPI specs, and logs into ad-filled websites.**  
 **DevAnvil** is a self-hosted, **zero-runtime-dependency**, **100% offline** developer studio + pipeable CLI + TypeScript SDK combining **13 high-craft tools** in one blazing-fast local runtime.
 
-[Try Live Demo](https://abd77o.github.io/devanvil/) · [1-Line Install](#-30-second-quickstart) · [13 Studios](#-13-built-in-studios) · [Benchmarks](#-performance-benchmarks) · [CLI & Examples](#-first-class-cli--ready-examples) · [Security](#-security-by-design) · [Roadmap](docs/ROADMAP.md)
+[Try Live Demo](https://abd77o.github.io/devanvil/) · [Quickstart](#30-second-quickstart) · [Studio Gallery](#studio-gallery) · [13 Studios](#13-built-in-studios) · [Benchmarks](#performance-benchmarks) · [CLI & Examples](#cli-and-examples) · [Security](#security-by-design) · [Roadmap](docs/ROADMAP.md)
 
 <br />
 
@@ -83,10 +83,27 @@ Open **`http://127.0.0.1:4321`** — press **`⌘K`** (macOS) or **`Ctrl+K`** (W
 
 ---
 
-## Local Web Studio Preview
+## Studio Gallery
+
+### 1. OpenAPI 3.x / Swagger -> Instant Live Mock Server
+Paste any YAML/JSON OpenAPI spec, resolve `$ref` schemas safely, and mount every endpoint live to `/mock/*` in one click.
 
 <div align="center">
-  <img src="docs/preview-studio.svg" alt="DevAnvil Local Web Studio Interface" width="100%" />
+  <img src="docs/studio-openapi.png" alt="DevAnvil OpenAPI to Live Mock Server Studio" width="100%" />
+</div>
+
+### 2. Offline Secret & `.env` Guard (18 Providers + 1-Click Redactor)
+Detect leaked credentials & high-entropy keys completely offline, redact logs before sharing, and catch missing `.env` variables vs `.env.example`.
+
+<div align="center">
+  <img src="docs/studio-secrets.png" alt="DevAnvil Offline Secret Scanner and .env Guard Studio" width="100%" />
+</div>
+
+### 3. Offline LLM Token, Cost & Context Budget Studio
+Estimate BPE tokens across English, Arabic, CJK & code for Claude, GPT, Gemini & Llama — and strip redundant tokens offline.
+
+<div align="center">
+  <img src="docs/studio-llm.png" alt="DevAnvil Offline LLM Token and Context Budget Studio" width="100%" />
 </div>
 
 ---
@@ -138,7 +155,7 @@ Static UI assets are served from an in-memory cache with **SHA-256 `ETag` (`304 
 
 ---
 
-## First-Class CLI & Ready Examples
+## CLI and Examples
 
 Explore the ready-to-run files in [`examples/`](examples/):
 
@@ -172,7 +189,7 @@ echo "  hello world  " | devanvil pipe trim,uppercase,base64_encode
 ## Architecture
 
 <div align="center">
-  <img src="docs/architecture.svg" alt="DevAnvil Clean 4-Layer Architecture" width="100%" />
+  <img src="docs/architecture.png" alt="DevAnvil Clean 4-Layer Architecture" width="100%" />
 </div>
 
 See [docs/architecture.md](docs/architecture.md) for full details.
@@ -195,16 +212,10 @@ Verified continuously by our dedicated adversarial security test suite (`tests/s
 
 Check out our [Public Roadmap](docs/ROADMAP.md) and open [`good first issue`](https://github.com/abd77o/devanvil/labels/good%20first%20issue) tickets! Contributions of new studios, benchmarks, docs, and security audits are warmly welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-If **DevAnvil** replaces 15 browser tabs and keeps your secrets off random websites, please give it a **Star** — it helps other developers discover it!
-
 <div align="center">
-  <a href="https://star-history.com/#abd77o/devanvil&Date">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=abd77o/devanvil&type=Date&theme=dark" />
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=abd77o/devanvil&type=Date" />
-      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=abd77o/devanvil&type=Date" width="760" />
-    </picture>
-  </a>
+  <img src="docs/logo.png" alt="DevAnvil Official Emblem" width="84" />
+  <br />
+  <sub>If <strong>DevAnvil</strong> replaces 15 browser tabs and keeps your secrets off random websites, give it a <strong>★ Star</strong>!</sub>
 </div>
 
 ---
