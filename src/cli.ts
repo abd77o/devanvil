@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { convertData, formatSql, type DataFormat } from './core/converters.js';
 import { describeCron, getNextCronRuns, parseTimestamp } from './core/cron.js';
 import {
@@ -18,15 +18,17 @@ import {
 import { generateCodeSnippets, parseCurlCommand } from './core/curl.js';
 import { diffJsonSemantic, diffText } from './core/diff.js';
 import { decodeText, encodeText, type EncodingCodec } from './core/encoding.js';
+import { importHarArchive, importHttpFile, importPostmanCollection } from './core/importers.js';
 import { decodeJwt, signJwt, verifyJwt, type JwtAlgorithm } from './core/jwt.js';
 import { analyzeLlmText, compactContextText } from './core/llm-tokens.js';
 import { calculateCidr, checkColorContrast, parseChmod } from './core/network.js';
 import { openApiToMockRoutes, parseOpenApiSpec } from './core/openapi.js';
 import { runPipeline, type PipelineOpId, type PipelineStep } from './core/pipeline.js';
 import { testRegex } from './core/regex.js';
-import { analyzeEnvFile, scanSecrets } from './core/secrets.js';
+import { analyzeEnvFile, formatSecretsAsSarif, scanDirectory, scanSecrets } from './core/secrets.js';
 import { safeJsonParse } from './core/security.js';
 import { createDevAnvilServer, DEVANVIL_VERSION } from './server/app.js';
+import { startMcpStdioServer } from './server/mcp.js';
 
 const VERSION = DEVANVIL_VERSION;
 const USE_COLOR = !process.env.NO_COLOR && process.stdout.isTTY;
@@ -109,11 +111,16 @@ ${c.bold('COMMANDS')}
   ${c.cyan('serve')}                         Launch Local Dev Studio Web App, Mock & Webhook Server
     --port, -p <port>           Port to listen on (default: 4321)
     --host, -H <host>           Bind host (default: 127.0.0.1; use 0.0.0.0 for Docker/LAN)
+    --workspace, -w <file>      Persist collections, environments & mocks in Git-friendly JSON
     --allow-private-proxy       Allow API Studio proxy to target localhost/private IPs
     --deny-iframe               Send X-Frame-Options: DENY & frame-ancestors 'none'
 
+  ${c.cyan('mcp')}                           Start local MCP Server over stdio (Claude Code / Cursor / Windsurf)
   ${c.cyan('openapi')} <specFile> [--serve]  Parse OpenAPI 3.x/Swagger & optionally boot live Mock Server!
-  ${c.cyan('scan')} [file|text] [--redact]   Scan for leaked secrets/keys (exits 1 if leaks found for CI)
+  ${c.cyan('import')} <postman|har|http> <f> Convert Postman v2.1, HAR 1.2, or .http into DevAnvil JSON
+  ${c.cyan('scan')} [file|dir|text]          Scan file, stdin, OR full directory for leaked secrets
+    --redact                    Output safe redacted text (for file/stdin)
+    --sarif                     Output SARIF 2.1.0 JSON for GitHub Code Scanning
   ${c.cyan('env')} <file> [--example f]      Validate .env file syntax, duplicates & .env.example drift
   ${c.cyan('tokens')} [file|text] [--compact] Estimate LLM tokens & cost across Claude/GPT/Gemini/Llama
   ${c.cyan('jwt')} <decode|sign|verify>      Inspect, audit, sign, or verify JWT tokens
@@ -163,12 +170,16 @@ async function main(): Promise<void> {
     const host = String(flags.host ?? flags.H ?? process.env.HOST ?? '127.0.0.1');
     const allowPrivateProxy = Boolean(flags['allow-private-proxy'] || process.env.DEVANVIL_ALLOW_PRIVATE_PROXY === '1');
     const denyIframe = Boolean(flags['deny-iframe']);
+    const workspaceFile =
+      typeof (flags.workspace ?? flags.w) === 'string'
+        ? String(flags.workspace ?? flags.w)
+        : process.env.DEVANVIL_WORKSPACE || undefined;
 
     if (!Number.isInteger(port) || port < 0 || port > 65535) {
       throw new Error(`Invalid port: ${port}`);
     }
 
-    const app = createDevAnvilServer({ host, port, allowPrivateProxy, denyIframe });
+    const app = createDevAnvilServer({ host, port, allowPrivateProxy, denyIframe, workspaceFile });
     const info = await app.start();
 
     console.log('');
@@ -177,10 +188,13 @@ async function main(): Promise<void> {
     console.log(`  ${c.bold('Mock Server:')}   ${c.cyan(`${info.url}/mock/<path>`)}`);
     console.log(`  ${c.bold('Webhook Hook:')}  ${c.cyan(`${info.url}/hook/<channel>`)}`);
     console.log(`  ${c.bold('Bind Host:')}     ${info.host}`);
+    if (workspaceFile) {
+      console.log(`  ${c.bold('Workspace:')}     ${c.green(workspaceFile)} (Git-native persistence active)`);
+    }
     console.log(
       `  ${c.bold('SSRF Guard:')}    ${allowPrivateProxy ? c.amber('PERMISSIVE (--allow-private-proxy)') : c.green('STRICT (private IPs blocked)')}`,
     );
-    console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies · 13 studios')}`);
+    console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies · 14 studios')}`);
     console.log('');
 
     const shutdown = () => {
@@ -188,6 +202,29 @@ async function main(): Promise<void> {
     };
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
+    return;
+  }
+
+  if (cmd === 'mcp') {
+    startMcpStdioServer();
+    return;
+  }
+
+  if (cmd === 'import') {
+    const fmt = (positionals[1] || 'auto').toLowerCase();
+    const raw = await readTextOrFile(positionals[2]);
+    let res;
+    if (fmt === 'postman') res = importPostmanCollection(raw);
+    else if (fmt === 'har') res = importHarArchive(raw);
+    else if (fmt === 'http') res = importHttpFile(raw);
+    else throw new Error('Usage: devanvil import <postman|har|http> <file> [--out file.json]');
+    const jsonOut = `${JSON.stringify(res, null, 2)}\n`;
+    if (typeof flags.out === 'string') {
+      writeFileSync(flags.out, jsonOut, 'utf8');
+      console.log(`Imported ${res.requests.length} requests & ${res.mockRoutes.length} mocks -> ${flags.out}`);
+    } else {
+      console.log(jsonOut.trimEnd());
+    }
     return;
   }
 
@@ -218,13 +255,32 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'scan') {
-    const input = await readTextOrFile(positionals[1]);
+    const target = positionals[1];
+    if (target && existsSync(target) && statSync(target).isDirectory()) {
+      const dirRes = scanDirectory(target, { checkHighEntropy: !flags['no-entropy'] });
+      if (flags.sarif) {
+        console.log(JSON.stringify(formatSecretsAsSarif(dirRes.findings, VERSION), null, 2));
+      } else {
+        console.log(JSON.stringify(dirRes, null, 2));
+      }
+      if (!dirRes.clean && !flags['no-fail']) {
+        process.exitCode = 1;
+      }
+      return;
+    }
+    const input = await readTextOrFile(target);
     const res = scanSecrets(input, { checkHighEntropy: !flags['no-entropy'] });
     if (flags.redact) {
       console.log(res.redactedText);
       return;
     }
-    console.log(JSON.stringify({ clean: res.clean, totalFindings: res.totalFindings, summary: res.summary, findings: res.findings }, null, 2));
+    if (flags.sarif) {
+      const fileLabel = target && existsSync(target) ? target : 'stdin';
+      const mapped = res.findings.map((f) => ({ ...f, file: fileLabel }));
+      console.log(JSON.stringify(formatSecretsAsSarif(mapped, VERSION), null, 2));
+    } else {
+      console.log(JSON.stringify({ clean: res.clean, totalFindings: res.totalFindings, summary: res.summary, findings: res.findings }, null, 2));
+    }
     if (!res.clean && !flags['no-fail']) {
       process.exitCode = 1;
     }

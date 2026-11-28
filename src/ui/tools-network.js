@@ -40,13 +40,50 @@
         ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => h('option', { value: m, selected: m === method }, m)),
       );
       const urlInput = h('input', {
-        type: 'url',
+        type: 'text',
         value: pending?.url || 'https://httpbin.org/json',
-        placeholder: 'https://api.example.com/v1/resource',
+        placeholder: 'https://api.example.com/v1/resource or {{BASE_URL}}/mock/users',
         class: 'mono',
         style: { flex: '1' },
       });
       const sendBtn = h('button', { type: 'button', class: 'btn btn-primary', onClick: sendRequest }, 'Send Request');
+      const sseBtn = h('button', { type: 'button', class: 'btn btn-sm', onClick: sendSseStream }, 'SSE Stream (TTFT)');
+      const recordMockChk = h('input', { type: 'checkbox' });
+      const envSelect = h('select', { style: { width: '160px' }, onChange: async (e) => {
+        if (!e.target.value) return;
+        await api('/api/workspace/environments/active', { body: { id: e.target.value } });
+        toast('Active environment switched', 'ok');
+      } });
+
+      async function loadEnvironments() {
+        try {
+          const data = await api('/api/workspace');
+          const ws = data.workspace;
+          envSelect.textContent = '';
+          for (const env of ws.environments || []) {
+            envSelect.appendChild(h('option', { value: env.id, selected: env.id === ws.activeEnvironmentId }, `Env: ${env.name}`));
+          }
+        } catch { /* ignore */ }
+      }
+
+      async function saveToCollection() {
+        try {
+          await api('/api/workspace/collections', {
+            body: {
+              request: {
+                name: `${method} ${urlInput.value.trim().slice(0, 40)}`,
+                method,
+                url: urlInput.value.trim(),
+                headers: buildEffectiveHeaders(),
+                body: bodyArea.value,
+              },
+            },
+          });
+          toast('Saved request to Workspace Collection!', 'ok');
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      }
 
       const initialHeadersText = pending?.headers
         ? Object.entries(pending.headers).map(([k, v]) => `${k}: ${v}`).join('\n')
@@ -190,12 +227,18 @@
               url: urlInput.value.trim(),
               headers: buildEffectiveHeaders(),
               body: bodyArea.value,
+              useEnvironment: true,
+              recordAsMock: recordMockChk.checked,
             },
           });
           saveHistory({ method, url: urlInput.value.trim(), headers: headersArea.value, body: bodyArea.value });
           renderResponseView();
           await refreshCodegen();
-          toast(`Received HTTP ${lastResponse.status} in ${lastResponse.timings.totalMs}ms`, 'ok');
+          if (lastResponse.recordedMockPath) {
+            toast(`Recorded live mock at ${lastResponse.recordedMockPath}!`, 'ok');
+          } else {
+            toast(`Received HTTP ${lastResponse.status} in ${lastResponse.timings.totalMs}ms`, 'ok');
+          }
         } catch (err) {
           statusMeta.textContent = '';
           statusMeta.appendChild(h('span', { class: 'badge badge-err' }, 'Request Blocked / Failed'));
@@ -204,6 +247,41 @@
         } finally {
           sendBtn.disabled = false;
           sendBtn.textContent = 'Send Request';
+        }
+      }
+
+      async function sendSseStream() {
+        sseBtn.disabled = true;
+        sseBtn.textContent = 'Streaming…';
+        try {
+          const res = await api('/api/proxy/sse', {
+            body: {
+              method,
+              url: urlInput.value.trim(),
+              headers: buildEffectiveHeaders(),
+              body: bodyArea.value,
+              useEnvironment: true,
+              maxEvents: 30,
+              maxDurationMs: 6000,
+            },
+          });
+          statusMeta.textContent = '';
+          statusMeta.appendChild(h('span', { class: 'badge badge-ok' }, `SSE HTTP ${res.status}`));
+          statusMeta.appendChild(h('span', { class: 'badge badge-info' }, `TTFT ${res.ttfbMs}ms`));
+          statusMeta.appendChild(h('span', { class: 'badge badge-subtle' }, `${res.eventCount} event(s) · ${res.totalMs}ms`));
+          statusMeta.appendChild(h('span', { class: 'badge badge-subtle' }, `stop: ${res.stoppedReason}`));
+          responseContent.textContent = res.events.length
+            ? res.events.map((e) => `#${e.index} [+${e.deltaMs}ms] (${e.event}) ${e.data}`).join('\n')
+            : '(stream closed with 0 SSE data frames)';
+          toast(`Captured ${res.eventCount} SSE event(s) · TTFT ${res.ttfbMs}ms`, 'ok');
+        } catch (err) {
+          statusMeta.textContent = '';
+          statusMeta.appendChild(h('span', { class: 'badge badge-err' }, 'SSE Stream Failed'));
+          responseContent.textContent = err.message;
+          toast(err.message, 'err');
+        } finally {
+          sseBtn.disabled = false;
+          sseBtn.textContent = 'SSE Stream (TTFT)';
         }
       }
 
@@ -275,13 +353,28 @@
         h(
           'div',
           { class: 'card' },
-          h('div', { class: 'row' }, methodSel, urlInput, sendBtn),
+          h('div', { class: 'row' }, methodSel, urlInput, sendBtn, sseBtn),
+          h(
+            'div',
+            { class: 'row-between' },
+            h(
+              'div',
+              { class: 'row' },
+              envSelect,
+              h('label', { class: 'row', style: { fontSize: '12px' } }, recordMockChk, 'Record response -> Live /mock/*'),
+            ),
+            h(
+              'div',
+              { class: 'row' },
+              h('button', { type: 'button', class: 'btn btn-sm', onClick: saveToCollection }, 'Save to Collection'),
+              h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: refreshCodegen }, 'Generate Code'),
+            ),
+          ),
           h(
             'div',
             { class: 'row' },
             curlImportInput,
             h('button', { type: 'button', class: 'btn btn-sm', onClick: importCurl }, 'Import cURL'),
-            h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: refreshCodegen }, 'Generate Code'),
           ),
           h('div', { class: 'row' }, authTypeSel, authValInput),
           h('div', { class: 'row' }, h('span', { style: { fontSize: '11.5px', color: 'var(--text-dim)' } }, 'Recent:'), historyRow),
@@ -324,6 +417,7 @@
 
       root.appendChild(layout);
       renderHistory();
+      void loadEnvironments();
       void refreshCodegen();
     },
   });

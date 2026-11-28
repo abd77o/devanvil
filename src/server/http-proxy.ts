@@ -262,3 +262,190 @@ export async function executeProxyRequest(
     };
   }
 }
+
+export interface SseCapturedEvent {
+  index: number;
+  event: string;
+  id?: string;
+  data: string;
+  deltaMs: number;
+}
+
+export interface SseStreamResult {
+  status: number;
+  contentType: string;
+  finalUrl: string;
+  ttfbMs: number;
+  totalMs: number;
+  eventCount: number;
+  bytesReceived: number;
+  stoppedReason: 'eof' | 'max-events' | 'timeout' | 'max-bytes';
+  events: SseCapturedEvent[];
+}
+
+/**
+ * Connects to an SSE (Server-Sent Events) stream (e.g. AI LLM streaming APIs or live hooks)
+ * with the same SSRF + DNS-pinning guard, capturing events + Time-To-First-Token (TTFT).
+ */
+export async function executeSseStreamRequest(
+  input: ProxyRequestInput & { maxEvents?: number; maxDurationMs?: number },
+  options: { allowPrivate?: boolean } = {},
+): Promise<SseStreamResult> {
+  const method = (input.method || 'GET').toUpperCase();
+  if (!ALLOWED_METHODS.has(method)) {
+    throw new Error(`Unsupported HTTP method: ${method}`);
+  }
+  const maxEvents = Math.min(Math.max(input.maxEvents ?? 40, 1), 200);
+  const maxDurationMs = Math.min(Math.max(input.maxDurationMs ?? 8_000, 500), 25_000);
+  const maxBytes = 2 * 1024 * 1024;
+
+  const target = await validateProxyTargetUrl(input.url, { allowPrivate: options.allowPrivate });
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input.headers ?? {})) {
+    const lower = k.toLowerCase().trim();
+    if (!lower || STRIPPED_REQ_HEADERS.has(lower)) continue;
+    if (/[\r\n]/.test(k) || /[\r\n]/.test(String(v))) {
+      throw new Error(`Invalid CRLF characters in header "${k}"`);
+    }
+    headers[k.trim()] = String(v);
+  }
+  if (!Object.keys(headers).some((k) => k.toLowerCase() === 'accept')) {
+    headers['Accept'] = 'text/event-stream';
+  }
+  if (!Object.keys(headers).some((k) => k.toLowerCase() === 'user-agent')) {
+    headers['User-Agent'] = 'DevAnvil/1.2 (Local SSE Studio)';
+  }
+
+  let bodyBuf: Buffer | undefined;
+  if (input.body && method !== 'GET' && method !== 'HEAD') {
+    bodyBuf = Buffer.from(input.body, 'utf8');
+    headers['Content-Length'] = String(bodyBuf.length);
+  }
+
+  const startedAt = performance.now();
+  const transport = target.url.protocol === 'https:' ? https : http;
+  const port = target.url.port ? Number(target.url.port) : target.url.protocol === 'https:' ? 443 : 80;
+
+  return new Promise<SseStreamResult>((resolve, reject) => {
+    let settled = false;
+    let ttfbMs = 0;
+    let bytesReceived = 0;
+    let bufferText = '';
+    const events: SseCapturedEvent[] = [];
+    let stoppedReason: SseStreamResult['stoppedReason'] = 'eof';
+    let status = 0;
+    let contentType = 'text/event-stream';
+
+    const finish = (reason: SseStreamResult['stoppedReason'], req: http.ClientRequest) => {
+      if (settled) return;
+      settled = true;
+      stoppedReason = reason;
+      clearTimeout(timer);
+      req.destroy();
+      resolve({
+        status,
+        contentType,
+        finalUrl: target.url.toString(),
+        ttfbMs: Math.round(ttfbMs * 100) / 100,
+        totalMs: Math.round((performance.now() - startedAt) * 100) / 100,
+        eventCount: events.length,
+        bytesReceived,
+        stoppedReason,
+        events,
+      });
+    };
+
+    const req = transport.request(
+      {
+        hostname: target.url.hostname,
+        port,
+        path: `${target.url.pathname}${target.url.search}`,
+        method,
+        headers,
+        lookup: ((
+          _hostname: string,
+          lookupOpts: { all?: boolean } | ((err: NodeJS.ErrnoException | null, addr: string, fam: number) => void),
+          cb?: (err: NodeJS.ErrnoException | null, addr: string | Array<{ address: string; family: number }>, fam?: number) => void,
+        ) => {
+          if (typeof lookupOpts === 'function') {
+            lookupOpts(null, target.resolvedAddress, target.family);
+            return;
+          }
+          if (lookupOpts && lookupOpts.all) {
+            cb?.(null, [{ address: target.resolvedAddress, family: target.family }]);
+            return;
+          }
+          cb?.(null, target.resolvedAddress, target.family);
+        }) as http.RequestOptions['lookup'],
+      },
+      (res) => {
+        status = res.statusCode ?? 0;
+        contentType = String(res.headers['content-type'] ?? 'text/event-stream');
+        ttfbMs = performance.now() - startedAt;
+
+        res.on('data', (chunk: Buffer) => {
+          if (settled) return;
+          bytesReceived += chunk.length;
+          if (bytesReceived > maxBytes) {
+            finish('max-bytes', req);
+            return;
+          }
+          bufferText += chunk.toString('utf8').replace(/\r\n/g, '\n');
+
+          let sep = bufferText.indexOf('\n\n');
+          while (sep !== -1) {
+            const rawFrame = bufferText.slice(0, sep);
+            bufferText = bufferText.slice(sep + 2);
+            sep = bufferText.indexOf('\n\n');
+
+            if (!rawFrame.trim()) continue;
+            let evName = 'message';
+            let evId: string | undefined;
+            const dataLines: string[] = [];
+            for (const line of rawFrame.split('\n')) {
+              if (line.startsWith(':')) continue;
+              if (line.startsWith('event:')) evName = line.slice(6).trim();
+              else if (line.startsWith('id:')) evId = line.slice(3).trim();
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+            }
+            if (dataLines.length > 0) {
+              if (events.length === 0) ttfbMs = performance.now() - startedAt;
+              events.push({
+                index: events.length + 1,
+                event: evName,
+                id: evId,
+                data: dataLines.join('\n'),
+                deltaMs: Math.round((performance.now() - startedAt) * 100) / 100,
+              });
+              if (events.length >= maxEvents) {
+                finish('max-events', req);
+                return;
+              }
+            }
+          }
+        });
+
+        res.on('end', () => finish('eof', req));
+        res.on('error', (err) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+          }
+        });
+      },
+    );
+
+    const timer = setTimeout(() => finish('timeout', req), maxDurationMs);
+    req.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+    if (bodyBuf) req.write(bodyBuf);
+    req.end();
+  });
+}
+

@@ -82,6 +82,56 @@
         }
       }
 
+      // Interactive JSON Tree Explorer (safe DOM, 1-click Copy JSONPath)
+      const treeSearch = h('input', { type: 'text', placeholder: 'Filter keys or values in JSON tree…' });
+      const treeBox = h('div', { class: 'json-tree' });
+
+      function buildTreeNode(keyLabel, val, jsonPath, depth, filter) {
+        const isObj = val !== null && typeof val === 'object';
+        if (!isObj) {
+          const valStr = JSON.stringify(val);
+          if (filter && !`${keyLabel} ${valStr} ${jsonPath}`.toLowerCase().includes(filter)) return null;
+          return h(
+            'div',
+            { class: 'tree-leaf' },
+            h('span', { class: 'tree-key' }, keyLabel),
+            h('span', { class: 'tree-val' }, `: ${valStr}`),
+            h('button', { type: 'button', class: 'tree-path-btn', onClick: () => copyText(jsonPath, `Copied ${jsonPath}`) }, jsonPath),
+          );
+        }
+        const entries = Array.isArray(val) ? val.map((v, i) => [`[${i}]`, v, `${jsonPath}[${i}]`]) : Object.entries(val).map(([k, v]) => [k, v, `${jsonPath}.${k}`]);
+        const childNodes = entries
+          .map(([k, v, p]) => buildTreeNode(k, v, p, depth + 1, filter))
+          .filter(Boolean);
+        if (filter && !childNodes.length && !`${keyLabel} ${jsonPath}`.toLowerCase().includes(filter)) return null;
+        return h(
+          'details',
+          { class: 'tree-node', open: depth < 2 || Boolean(filter) },
+          h(
+            'summary',
+            { class: 'tree-summary' },
+            h('span', { class: 'tree-key' }, keyLabel),
+            h('span', { class: 'badge badge-subtle' }, Array.isArray(val) ? `Array(${val.length})` : `Object(${entries.length})`),
+            h('button', { type: 'button', class: 'tree-path-btn', onClick: (e) => { e.preventDefault(); copyText(jsonPath, `Copied ${jsonPath}`); } }, jsonPath),
+          ),
+          h('div', { class: 'tree-children' }, childNodes),
+        );
+      }
+
+      function renderJsonTree() {
+        treeBox.textContent = '';
+        try {
+          const parsed = JSON.parse(inputArea.value);
+          const filter = treeSearch.value.trim().toLowerCase();
+          const node = buildTreeNode('$', parsed, '$', 0, filter);
+          treeBox.appendChild(node || h('div', { class: 'finding info' }, 'No nodes match current filter.'));
+        } catch {
+          treeBox.appendChild(h('div', { class: 'finding info' }, 'Enter valid JSON in the converter input above to explore interactively.'));
+        }
+      }
+      treeSearch.addEventListener('input', renderJsonTree);
+      inputArea.addEventListener('input', renderJsonTree);
+
       // SQL Formatter
       const sqlIn = h('textarea', {
         rows: 4,
@@ -134,21 +184,29 @@
           h(
             'div',
             { class: 'card' },
-            h(
-              'div',
-              { class: 'row-between' },
-              h('h2', { class: 'card-title' }, 'SQL Formatter'),
-              h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn btn-sm', onClick: runSql }, 'Format SQL'), h('button', { type: 'button', class: 'btn btn-ghost btn-xs', onClick: () => copyText(sqlOut.textContent) }, 'Copy')),
-            ),
-            sqlIn,
-            sqlOut,
+            h('div', { class: 'row-between' }, h('h2', { class: 'card-title' }, 'Interactive JSON Tree Explorer'), h('span', { class: 'badge badge-subtle' }, 'Click any path to copy')),
+            treeSearch,
+            treeBox,
           ),
+        ),
+        h(
+          'div',
+          { class: 'card' },
+          h(
+            'div',
+            { class: 'row-between' },
+            h('h2', { class: 'card-title' }, 'SQL Formatter'),
+            h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn btn-sm', onClick: runSql }, 'Format SQL'), h('button', { type: 'button', class: 'btn btn-ghost btn-xs', onClick: () => copyText(sqlOut.textContent) }, 'Copy')),
+          ),
+          sqlIn,
+          sqlOut,
         ),
       );
 
       root.appendChild(layout);
       void doConvert();
       void runJsonPath();
+      renderJsonTree();
       void runSql();
     },
   });

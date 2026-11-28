@@ -16,11 +16,18 @@ Our goal is to make **DevAnvil** the undisputed #1 offline-first, zero-dependenc
 - Sub-millisecond optimizations: in-memory ETag/Gzip static caching, pre-compiled VM regex runner, prefix/suffix-trimmed LCS diff, jump-optimized Cron scheduler & Slowloris server timeouts
 - Reproducible `npm run bench` benchmark suite & hardened `docker-compose.yml`
 
-## v1.2 — Next Up (Contributions Welcome!)
+## v1.2 — AI Agent MCP, Git-Native Workspaces & Real-World Workflow Parity (Shipped)
+- [x] **Zero-Dependency Local MCP Server (`devanvil mcp`)** exposing 11 offline tools to Claude Code, Claude Desktop, Cursor & Windsurf
+- [x] **Git-Native Persistent Workspaces & Environments (`devanvil.json`)** (`devanvil serve --workspace ./devanvil.json` + `{{VAR}}` interpolation)
+- [x] **Postman v2.1, HAR 1.2 & `.http` Importer** -> API Collections & Live `/mock/*` Routes
+- [x] **Record & Replay Mock Proxy** (1-click capture of live responses as offline `/mock/*` stubs)
+- [x] **Full-Repository Secret Scanner + SARIF 2.1.0** (`devanvil scan . --sarif` respecting `.gitignore`)
+- [x] **Live SSE Stream Tester (with TTFT)** + **Interactive JSON Tree Explorer** (filter & 1-click Copy JSONPath)
+
+## v1.3 — Next Up (Contributions Welcome!)
 - [ ] **WebSocket & gRPC-Web Live Tester** (built on Node's native WebSocket support)
-- [ ] **HAR & Postman v2.1 Collection Importer** -> API Studio & Mock Routes
-- [ ] **Workspace Profiles & Encrypted Export/Import** (AES-256-GCM `.anvil` workspace bundles)
-- [ ] **GitHub Actions CI Marketplace Action** (`devanvil-action` for zero-dep secret & `.env` checks)
+- [ ] **Encrypted Workspace Export/Import** (AES-256-GCM `.anvil` workspace bundles)
+- [ ] **GitHub Actions CI Marketplace Action** (`devanvil-action` for zero-dep SARIF secret & `.env` checks)
 
 ## v2.0 — Ecosystem
 - [ ] **Zero-Trust Local Plugin API** (load community studios from `~/.devanvil/plugins`)

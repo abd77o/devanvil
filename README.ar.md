@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
 **توقّف عن لصق الـ JWT ومفاتيح `.env` وملفات OpenAPI وسجلات الإنتاج في مواقع مليئة بالإعلانات والتتبع.**  
-**DevAnvil** هو استوديو مطورين محلي **أوفلاين 100%** مع **صفر مكتبات تشغيل خارجية (`0 dependencies`)**، يجمع **13 أداة احترافية** في واجهة ويب سريعة + أداة سطر أوامر (CLI) + مكتبة TypeScript SDK.
+**DevAnvil** هو استوديو مطورين محلي **أوفلاين 100%** مع **صفر مكتبات تشغيل خارجية (`0 dependencies`)**، يجمع **14 أداة احترافية** في واجهة ويب سريعة + أداة سطر أوامر (CLI) + **خادم MCP لوكلاء الذكاء الاصطناعي** + مكتبة TypeScript SDK.
 
 <br />
 
@@ -65,21 +65,22 @@ docker compose up -d
 
 ---
 
-## الـ 13 استوديو المدمجة
+## الـ 14 استوديو المدمجة (إصدار v1.2)
 
-1. **OpenAPI -> Mock Server**: الصق أي ملف OpenAPI 3.x / Swagger (YAML أو JSON) وحوّله بضغطة زر إلى سيرفر Mock حقيقي يعمل على `/mock/*` — أو من الطرفية بـ `devanvil openapi spec.yaml --serve`.
-2. **Secret & `.env` Guard**: فاحص أوفلاين يكتشف **18 نوعًا من الأسرار والمفاتيح المسربة** + تحليل Entropy، مع **إخفاء بضغطة زر** قبل لصق اللوجز في Slack أو الذكاء الاصطناعي، وفاحص فروقات `.env` مقابل `.env.example`، وبوابة حماية في Git و CI.
-3. **LLM Token & Context Budget Studio**: تقدير أوفلاين للتوكنز (يدعم العربية والإنجليزية والكود) وتكلفة أشهر النماذج (Claude 4, GPT-4.1, Gemini 2.5, Llama 3.3) مع أداة ضغط السياق.
-4. **API Studio**: عميل HTTP/HTTPS بدون قيود CORS مع مساعد المصادقة، سجل الطلبات المحلي، استيراد cURL وتوليد كود بـ 4 لغات.
-5. **Live Mock & SSE Webhooks**: سيرفر Mock ديناميكي + ملتقط Webhooks لحظي عبر SSE مع زر **Replay -> API Studio**.
-6. **JWT Studio**: فك التشفير، تدقيق أمني آلي، وتوقيع/تحقق **HS256/384/512, RS256, ES256** وتوليد مفاتيح RSA/EC.
-7. **Crypto, Encoding & IDs**: تشفير **AES-256-GCM**، هاشات SHA/BLAKE2/HMAC، مولد كلمات مرور CSPRNG، و **UUIDv7 / ULID / NanoID** و 10 ترميزات.
-8. **Data Studio**: تحويل ثنائي بين **JSON ↔ YAML ↔ TOML ↔ CSV ↔ Query**، توليد TypeScript & JSON Schema، محرك JSONPath ومنسّق SQL.
-9. **Diff Studio**: مقارنة سطور عالية السرعة + مقارنة هيكلية ذكية للـ JSON.
-10. **Regex & ReDoS Lab**: اختبار التعبيرات النمطية مع فحص ReDoS الثابت وعزل التنفيذ داخل `node:vm` بمهلة 250ms.
-11. **Pipeline Lab**: ربط حتى 25 خطوة معالجة من أصل 31 عملية (منها `redact_secrets` و `json_to_yaml`) مع وصفات جاهزة.
-12. **Cron & Time Studio**: شرح وتوقع مواعيد Cron القادمة + محوّل طوابع زمنية تلقائي.
-13. **Network, Chmod & Color**: حاسبة شبكات IPv4 CIDR، مصفوفة صلاحيات Linux `chmod`، فاحص تباين الألوان WCAG 2.1 ومرجع أكواد HTTP.
+1. **Workspaces, Import & MCP (جديد في v1.2)**: مساحات عمل محلية متوافقة مع Git (`devanvil.json`) لحفظ المجموعات والمتغيرات (`{{VAR}}`) والـ Mocks، مع **استيراد Postman v2.1 و HAR 1.2 و `.http`** بضغطة زر، وإعداد فوري لخادم **MCP (`devanvil mcp`)** لربط **Claude Code / Claude Desktop / Cursor / Windsurf** بـ 11 أداة أوفلاين.
+2. **OpenAPI -> Mock Server**: الصق أي ملف OpenAPI 3.x / Swagger (YAML أو JSON) وحوّله بضغطة زر إلى سيرفر Mock حقيقي يعمل على `/mock/*` — أو من الطرفية بـ `devanvil openapi spec.yaml --serve`.
+3. **Secret & `.env` Guard**: فاحص أوفلاين يكتشف **18 نوعًا من الأسرار والمفاتيح المسربة** + تحليل Entropy، مع **فحص المستودع بالكامل مع احترام `.gitignore` وتقارير SARIF 2.1.0 (`devanvil scan . --sarif`)**، وإخفاء فوري بضغطة زر، وفاحص فروقات `.env` مقابل `.env.example`.
+4. **LLM Token & Context Budget Studio**: تقدير أوفلاين للتوكنز (يدعم العربية والإنجليزية والكود) وتكلفة أشهر النماذج (Claude 4, GPT-4.1, Gemini 2.5, Llama 3.3) مع أداة ضغط السياق.
+5. **API Studio**: عميل HTTP/HTTPS بدون قيود CORS مع **تسجيل الردود كـ Live Mock تلقائيًا**، **فاحص بث SSE المباشر (مع قياس TTFT)**، متغيرات البيئة `{{VAR}}`، مساعد المصادقة، استيراد cURL وتوليد كود بـ 4 لغات.
+6. **Live Mock & SSE Webhooks**: سيرفر Mock ديناميكي + ملتقط Webhooks لحظي عبر SSE مع زر **Replay -> API Studio**.
+7. **JWT Studio**: فك التشفير، تدقيق أمني آلي، وتوقيع/تحقق **HS256/384/512, RS256, ES256** وتوليد مفاتيح RSA/EC.
+8. **Crypto, Encoding & IDs**: تشفير **AES-256-GCM**، هاشات SHA/BLAKE2/HMAC، مولد كلمات مرور CSPRNG، و **UUIDv7 / ULID / NanoID** و 10 ترميزات.
+9. **Data Studio**: تحويل ثنائي بين **JSON ↔ YAML ↔ TOML ↔ CSV ↔ Query**، **مستكشف شجرة JSON التفاعلي مع نسخ JSONPath بضغطة زر**، توليد TypeScript & JSON Schema، محرك JSONPath ومنسّق SQL.
+10. **Diff Studio**: مقارنة سطور عالية السرعة + مقارنة هيكلية ذكية للـ JSON.
+11. **Regex & ReDoS Lab**: اختبار التعبيرات النمطية مع فحص ReDoS الثابت وعزل التنفيذ داخل `node:vm` بمهلة 250ms.
+12. **Pipeline Lab**: ربط حتى 25 خطوة معالجة من أصل 31 عملية (منها `redact_secrets` و `json_to_yaml`) مع وصفات جاهزة.
+13. **Cron & Time Studio**: شرح وتوقع مواعيد Cron القادمة + محوّل طوابع زمنية تلقائي.
+14. **Network, Chmod & Color**: حاسبة شبكات IPv4 CIDR، مصفوفة صلاحيات Linux `chmod`، فاحص تباين الألوان WCAG 2.1 ومرجع أكواد HTTP.
 
 ---
 

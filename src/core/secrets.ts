@@ -1,3 +1,5 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { isDangerousKey } from './security.js';
 
 export interface SecretRule {
@@ -294,3 +296,265 @@ export function analyzeEnvFile(envContent: string, exampleContent?: string): Env
     secretFindingsCount: secretScan.totalFindings,
   };
 }
+
+export interface DirectorySecretFinding extends SecretFinding {
+  file: string;
+}
+
+export interface DirectoryScanResult {
+  rootDir: string;
+  scannedFiles: number;
+  skippedFiles: number;
+  clean: boolean;
+  totalFindings: number;
+  summary: { critical: number; high: number; medium: number };
+  findings: DirectorySecretFinding[];
+}
+
+const DEFAULT_SKIP_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'dist-test',
+  'build',
+  'coverage',
+  '.next',
+  '.nuxt',
+  '.venv',
+  '__pycache__',
+  'target',
+  'vendor',
+  '.cache',
+]);
+
+const BINARY_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.pdf', '.zip', '.gz', '.tar', '.tgz',
+  '.woff', '.woff2', '.ttf', '.otf', '.eot', '.mp3', '.mp4', '.mov', '.wasm', '.exe', '.dll', '.so', '.dylib',
+]);
+
+function loadGitignoreMatchers(rootDir: string): RegExp[] {
+  const ignorePath = path.join(rootDir, '.gitignore');
+  if (!fs.existsSync(ignorePath)) return [];
+  try {
+    const raw = fs.readFileSync(ignorePath, 'utf8');
+    const regexes: RegExp[] = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) continue;
+      const clean = trimmed.replace(/^\/+/, '').replace(/\/+$/, '');
+      if (!clean) continue;
+      const escaped = clean
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*/g, '.*')
+        .replace(/\*/g, '[^/]*');
+      regexes.push(new RegExp(`(^|/)${escaped}($|/)`));
+    }
+    return regexes;
+  } catch {
+    return [];
+  }
+}
+
+export function scanDirectory(
+  targetDir: string,
+  options?: { maxFiles?: number; maxFileBytes?: number; checkHighEntropy?: boolean; respectGitignore?: boolean },
+): DirectoryScanResult {
+  const rootDir = path.resolve(targetDir);
+  if (!fs.existsSync(rootDir)) {
+    throw new Error(`Directory not found: ${targetDir}`);
+  }
+  const stat = fs.statSync(rootDir);
+  const maxFiles = Math.min(Math.max(options?.maxFiles ?? 2000, 1), 10_000);
+  const maxFileBytes = Math.min(Math.max(options?.maxFileBytes ?? 512 * 1024, 1024), 4 * 1024 * 1024);
+  const respectGitignore = options?.respectGitignore !== false;
+
+  const findings: DirectorySecretFinding[] = [];
+  let scannedFiles = 0;
+  let skippedFiles = 0;
+
+  if (stat.isFile()) {
+    const content = fs.readFileSync(rootDir, 'utf8');
+    const res = scanSecrets(content, { checkHighEntropy: options?.checkHighEntropy !== false });
+    scannedFiles = 1;
+    for (const f of res.findings) {
+      findings.push({ ...f, file: path.basename(rootDir) });
+    }
+    return {
+      rootDir: path.dirname(rootDir),
+      scannedFiles,
+      skippedFiles,
+      clean: findings.length === 0,
+      totalFindings: findings.length,
+      summary: res.summary,
+      findings,
+    };
+  }
+
+  const ignorePatterns = respectGitignore ? loadGitignoreMatchers(rootDir) : [];
+
+  function walk(currentDir: string, depth: number): void {
+    if (depth > 20 || scannedFiles >= maxFiles) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      if (scannedFiles >= maxFiles) break;
+      const fullPath = path.join(currentDir, entry.name);
+      const relPosix = path.relative(rootDir, fullPath).split(path.sep).join('/');
+
+      if (entry.isSymbolicLink()) {
+        skippedFiles++;
+        continue;
+      }
+
+      if (entry.isDirectory()) {
+        if (DEFAULT_SKIP_DIRS.has(entry.name)) {
+          skippedFiles++;
+          continue;
+        }
+        if (ignorePatterns.some((re) => re.test(relPosix))) {
+          skippedFiles++;
+          continue;
+        }
+        walk(fullPath, depth + 1);
+        continue;
+      }
+
+      if (!entry.isFile()) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (BINARY_EXTS.has(ext) || entry.name === 'package-lock.json') {
+        skippedFiles++;
+        continue;
+      }
+      if (ignorePatterns.some((re) => re.test(relPosix))) {
+        skippedFiles++;
+        continue;
+      }
+
+      let fileStat: fs.Stats;
+      try {
+        fileStat = fs.statSync(fullPath);
+      } catch {
+        skippedFiles++;
+        continue;
+      }
+      if (fileStat.size === 0 || fileStat.size > maxFileBytes) {
+        skippedFiles++;
+        continue;
+      }
+
+      let buf: Buffer;
+      try {
+        buf = fs.readFileSync(fullPath);
+      } catch {
+        skippedFiles++;
+        continue;
+      }
+      // Binary sniff (check first 4KB for NUL bytes)
+      const sniffLen = Math.min(buf.length, 4096);
+      let isBinary = false;
+      for (let i = 0; i < sniffLen; i++) {
+        if (buf[i] === 0) {
+          isBinary = true;
+          break;
+        }
+      }
+      if (isBinary) {
+        skippedFiles++;
+        continue;
+      }
+
+      scannedFiles++;
+      const text = buf.toString('utf8');
+      const res = scanSecrets(text, { checkHighEntropy: options?.checkHighEntropy !== false });
+      for (const f of res.findings) {
+        findings.push({ ...f, file: relPosix });
+      }
+    }
+  }
+
+  walk(rootDir, 0);
+
+  return {
+    rootDir,
+    scannedFiles,
+    skippedFiles,
+    clean: findings.length === 0,
+    totalFindings: findings.length,
+    summary: {
+      critical: findings.filter((f) => f.severity === 'critical').length,
+      high: findings.filter((f) => f.severity === 'high').length,
+      medium: findings.filter((f) => f.severity === 'medium').length,
+    },
+    findings,
+  };
+}
+
+/**
+ * Formats directory or single-file secret scan findings into valid SARIF 2.1.0 JSON
+ * for direct upload to GitHub Code Scanning (`github/codeql-action/upload-sarif`).
+ * Raw secrets are NEVER written into SARIF — only masked fingerprints.
+ */
+export function formatSecretsAsSarif(
+  findings: DirectorySecretFinding[],
+  toolVersion = '1.2.0',
+): Record<string, unknown> {
+  const rulesMap = new Map<string, { id: string; name: string; severity: string }>();
+  for (const r of SECRET_RULES) {
+    rulesMap.set(r.id, { id: r.id, name: r.name, severity: r.severity });
+  }
+  rulesMap.set('HIGH_ENTROPY_SECRET', {
+    id: 'HIGH_ENTROPY_SECRET',
+    name: 'High-Entropy Secret Assignment',
+    severity: 'high',
+  });
+
+  const levelFor = (sev: string): 'error' | 'warning' | 'note' =>
+    sev === 'critical' ? 'error' : sev === 'high' ? 'warning' : 'note';
+
+  return {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'DevAnvil Secret Guard',
+            version: toolVersion,
+            informationUri: 'https://github.com/abd77o/devanvil',
+            rules: Array.from(rulesMap.values()).map((r) => ({
+              id: r.id,
+              name: r.id,
+              shortDescription: { text: r.name },
+              defaultConfiguration: { level: levelFor(r.severity) },
+              properties: { tags: ['security', 'secrets'] },
+            })),
+          },
+        },
+        results: findings.map((f) => ({
+          ruleId: f.ruleId,
+          level: levelFor(f.severity),
+          message: {
+            text: `Potential leaked secret (${f.name}): masked fingerprint "${f.masked}" (Shannon entropy ${f.entropy})`,
+          },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: f.file || 'stdin' },
+                region: {
+                  startLine: Math.max(1, f.line),
+                  startColumn: Math.max(1, f.column),
+                },
+              },
+            },
+          ],
+        })),
+      },
+    ],
+  };
+}
+

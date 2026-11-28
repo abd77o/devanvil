@@ -25,6 +25,13 @@ import {
 import { generateCodeSnippets, parseCurlCommand } from '../core/curl.js';
 import { diffJsonSemantic, diffText } from '../core/diff.js';
 import { decodeText, encodeText, type EncodingCodec } from '../core/encoding.js';
+import {
+  importHarArchive,
+  importHttpFile,
+  importPostmanCollection,
+  interpolateRequestWithEnv,
+  type SavedApiRequest,
+} from '../core/importers.js';
 import { decodeJwt, signJwt, verifyJwt, type JwtAlgorithm } from '../core/jwt.js';
 import { analyzeLlmText, compactContextText } from '../core/llm-tokens.js';
 import {
@@ -44,11 +51,12 @@ import {
   isOriginAllowed,
   safeJsonParse,
 } from '../core/security.js';
-import { executeProxyRequest } from './http-proxy.js';
+import { executeProxyRequest, executeSseStreamRequest } from './http-proxy.js';
 import { MockStore, type MockRouteInput } from './mock-store.js';
 import { WebhookStore } from './webhook-store.js';
+import { WorkspaceStore } from './workspace-store.js';
 
-export const DEVANVIL_VERSION = '1.1.0';
+export const DEVANVIL_VERSION = '1.2.0';
 
 export interface DevAnvilServerOptions {
   host?: string;
@@ -56,6 +64,7 @@ export interface DevAnvilServerOptions {
   allowPrivateProxy?: boolean;
   denyIframe?: boolean;
   uiDir?: string;
+  workspaceFile?: string;
 }
 
 const MIME_TYPES: Record<string, string> = {
@@ -203,6 +212,7 @@ export interface DevAnvilInstance {
   server: Server;
   mockStore: MockStore;
   webhookStore: WebhookStore;
+  workspaceStore: WorkspaceStore;
   start: () => Promise<{ host: string; port: number; url: string }>;
   stop: () => Promise<void>;
 }
@@ -216,7 +226,12 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
   const realUiRoot = existsSync(uiRoot) ? realpathSync(uiRoot) : uiRoot;
   const startedAt = Date.now();
 
-  const mockStore = new MockStore(true);
+  const workspaceStore = new WorkspaceStore(options.workspaceFile);
+  const savedMocks = workspaceStore.getSnapshot().mockRoutes;
+  const mockStore = new MockStore(savedMocks.length === 0);
+  if (savedMocks.length > 0) {
+    mockStore.importRoutes(savedMocks, true);
+  }
   const webhookStore = new WebhookStore();
   const assetCache = new Map<string, CachedAsset>();
 
@@ -360,6 +375,8 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
             totalMockHits: mockStore.totalHits(),
             webhookChannelsCount: webhookStore.listChannels().length,
             activeSseClients: webhookStore.totalListeners(),
+            workspacePersistent: workspaceStore.isPersistent(),
+            collectionsCount: workspaceStore.getSnapshot().collections.length,
           },
           security: {
             ssrfGuard: allowPrivateProxy ? 'permissive (private IPs enabled)' : 'strict (private/metadata IPs blocked)',
@@ -374,26 +391,214 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       return;
     }
 
-    // API Studio Proxy
+    // API Studio Proxy (with optional Environment Interpolation + Record-to-Mock!)
     if (method === 'POST' && pathname === '/api/proxy') {
       const body = await readJsonBody(req);
-      const targetUrl = asString(body.url);
+      let reqMethod = asString(body.method, 'GET');
+      let targetUrl = asString(body.url);
+      let reqHeaders = asStringMap(body.headers) ?? {};
+      let reqBody = asString(body.body, '');
+
+      if (body.useEnvironment !== false) {
+        const activeEnv = workspaceStore.getActiveEnvironment();
+        if (activeEnv) {
+          const resolved = interpolateRequestWithEnv(
+            { method: reqMethod, url: targetUrl, headers: reqHeaders, body: reqBody },
+            activeEnv.variables,
+          );
+          reqMethod = resolved.method;
+          targetUrl = resolved.url;
+          reqHeaders = resolved.headers;
+          reqBody = resolved.body;
+        }
+      }
+
       if (!targetUrl) {
         sendJson(res, 400, { error: 'Target URL is required' }, denyIframe);
         return;
       }
+
       const result = await executeProxyRequest(
         {
-          method: asString(body.method, 'GET'),
+          method: reqMethod,
           url: targetUrl,
-          headers: asStringMap(body.headers),
-          body: asString(body.body, ''),
+          headers: reqHeaders,
+          body: reqBody,
           timeoutMs: asOptionalNumber(body.timeoutMs),
           followRedirects: body.followRedirects !== false,
         },
         { allowPrivate: allowPrivateProxy },
       );
+
+      // Instant Record & Replay Mock Proxy mode!
+      let recordedMockPath: string | undefined;
+      if (body.recordAsMock === true) {
+        const parsedFinal = new URL(result.finalUrl);
+        const mockPath = parsedFinal.pathname || '/';
+        mockStore.create({
+          method: reqMethod,
+          path: mockPath,
+          status: result.status,
+          headers: { 'Content-Type': result.contentType || 'application/json; charset=utf-8' },
+          body: result.body,
+        });
+        workspaceStore.syncMocksAndPersist(mockStore.list());
+        recordedMockPath = `/mock${mockPath}`;
+      }
+
+      sendJson(res, 200, { ...result, ...(recordedMockPath ? { recordedMockPath } : {}) }, denyIframe);
+      return;
+    }
+
+    // Live SSE Stream Tester Proxy (with TTFT & SSRF guard)
+    if (method === 'POST' && pathname === '/api/proxy/sse') {
+      const body = await readJsonBody(req);
+      let targetUrl = asString(body.url);
+      let reqHeaders = asStringMap(body.headers) ?? {};
+      let reqBody = asString(body.body, '');
+      const reqMethod = asString(body.method, 'GET');
+
+      if (body.useEnvironment !== false) {
+        const activeEnv = workspaceStore.getActiveEnvironment();
+        if (activeEnv) {
+          const resolved = interpolateRequestWithEnv(
+            { method: reqMethod, url: targetUrl, headers: reqHeaders, body: reqBody },
+            activeEnv.variables,
+          );
+          targetUrl = resolved.url;
+          reqHeaders = resolved.headers;
+          reqBody = resolved.body;
+        }
+      }
+      if (!targetUrl) {
+        sendJson(res, 400, { error: 'Target SSE URL is required' }, denyIframe);
+        return;
+      }
+      const result = await executeSseStreamRequest(
+        {
+          method: reqMethod,
+          url: targetUrl,
+          headers: reqHeaders,
+          body: reqBody,
+          maxEvents: asOptionalNumber(body.maxEvents),
+          maxDurationMs: asOptionalNumber(body.maxDurationMs),
+        },
+        { allowPrivate: allowPrivateProxy },
+      );
       sendJson(res, 200, result, denyIframe);
+      return;
+    }
+
+    // Git-Native Workspace, Environments, Collections & Importers (Postman / HAR / .http)
+    if (method === 'GET' && pathname === '/api/workspace') {
+      sendJson(
+        res,
+        200,
+        {
+          persistent: workspaceStore.isPersistent(),
+          filePath: workspaceStore.getFilePath() ?? null,
+          workspace: workspaceStore.getSnapshot(mockStore.list()),
+        },
+        denyIframe,
+      );
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/workspace/import') {
+      const body = await readJsonBody(req);
+      const raw = typeof body.json === 'string' ? body.json : JSON.stringify(body.workspace ?? body);
+      const loaded = workspaceStore.importWorkspaceJson(raw);
+      if (loaded.mockRoutes.length > 0) {
+        mockStore.importRoutes(loaded.mockRoutes, Boolean(body.replaceMocks));
+      }
+      sendJson(res, 200, { workspace: workspaceStore.getSnapshot(mockStore.list()) }, denyIframe);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/workspace/environments') {
+      const body = await readJsonBody(req);
+      const env = workspaceStore.upsertEnvironment({
+        id: asOptionalString(body.id),
+        name: asString(body.name),
+        variables: asStringMap(body.variables) ?? {},
+      });
+      sendJson(res, 201, { environment: env, workspace: workspaceStore.getSnapshot(mockStore.list()) }, denyIframe);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/workspace/environments/active') {
+      const body = await readJsonBody(req);
+      const env = workspaceStore.setActiveEnvironment(asString(body.id));
+      sendJson(res, 200, { activeEnvironment: env }, denyIframe);
+      return;
+    }
+    if (method === 'DELETE' && pathname.startsWith('/api/workspace/environments/')) {
+      const id = pathname.slice('/api/workspace/environments/'.length);
+      const deleted = workspaceStore.deleteEnvironment(id);
+      sendJson(res, deleted ? 200 : 404, { deleted }, denyIframe);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/workspace/collections') {
+      const body = await readJsonBody(req);
+      if (body.request && typeof body.request === 'object') {
+        const r = body.request as Record<string, unknown>;
+        const saved = workspaceStore.saveRequestToCollection(asOptionalString(body.collectionId), {
+          name: asString(r.name, `${asString(r.method, 'GET')} ${asString(r.url)}`),
+          method: asString(r.method, 'GET'),
+          url: asString(r.url),
+          headers: asStringMap(r.headers) ?? {},
+          body: asOptionalString(r.body),
+        });
+        sendJson(res, 201, { request: saved, workspace: workspaceStore.getSnapshot(mockStore.list()) }, denyIframe);
+        return;
+      }
+      const col = workspaceStore.addCollection(
+        asString(body.name, 'New Collection'),
+        Array.isArray(body.requests) ? (body.requests as SavedApiRequest[]) : [],
+      );
+      sendJson(res, 201, { collection: col, workspace: workspaceStore.getSnapshot(mockStore.list()) }, denyIframe);
+      return;
+    }
+    if (method === 'DELETE' && pathname.startsWith('/api/workspace/collections/')) {
+      const id = pathname.slice('/api/workspace/collections/'.length);
+      const deleted = workspaceStore.deleteCollection(id);
+      sendJson(res, deleted ? 200 : 404, { deleted }, denyIframe);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/import/collection') {
+      const body = await readJsonBody(req);
+      const raw = asString(body.input);
+      const fmt = asString(body.format, 'auto').toLowerCase();
+      let imported;
+      if (fmt === 'postman') imported = importPostmanCollection(raw);
+      else if (fmt === 'har') imported = importHarArchive(raw);
+      else if (fmt === 'http') imported = importHttpFile(raw);
+      else {
+        const trimmed = raw.trim();
+        if (trimmed.startsWith('{')) {
+          const probe = safeJsonParse<Record<string, unknown>>(trimmed);
+          imported = probe && 'log' in probe ? importHarArchive(trimmed) : importPostmanCollection(trimmed);
+        } else {
+          imported = importHttpFile(trimmed);
+        }
+      }
+      const collection = workspaceStore.addCollection(imported.collectionName, imported.requests);
+      let mountedMocksCount = 0;
+      if (body.mountMocks === true && imported.mockRoutes.length > 0) {
+        const mounted = mockStore.importRoutes(imported.mockRoutes, false);
+        mountedMocksCount = mounted.length;
+        workspaceStore.syncMocksAndPersist(mockStore.list());
+      }
+      sendJson(
+        res,
+        201,
+        {
+          format: imported.format,
+          collection,
+          importedRequestsCount: imported.requests.length,
+          availableMocksCount: imported.mockRoutes.length,
+          mountedMocksCount,
+          warnings: imported.warnings,
+        },
+        denyIframe,
+      );
       return;
     }
 
@@ -431,6 +636,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
         return;
       }
       const imported = mockStore.importRoutes(body.routes as MockRouteInput[], Boolean(body.replace));
+      workspaceStore.syncMocksAndPersist(mockStore.list());
       sendJson(res, 201, { importedCount: imported.length, routes: mockStore.list() }, denyIframe);
       return;
     }
@@ -445,6 +651,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
         delayMs: asOptionalNumber(body.delayMs),
         enabled: body.enabled !== false,
       });
+      workspaceStore.syncMocksAndPersist(mockStore.list());
       sendJson(res, 201, created, denyIframe);
       return;
     }
@@ -452,11 +659,14 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       const id = pathname.slice('/api/mocks/'.length);
       if (method === 'PATCH' || method === 'PUT') {
         const body = await readJsonBody(req);
-        sendJson(res, 200, mockStore.update(id, body as Partial<MockRouteInput>), denyIframe);
+        const updated = mockStore.update(id, body as Partial<MockRouteInput>);
+        workspaceStore.syncMocksAndPersist(mockStore.list());
+        sendJson(res, 200, updated, denyIframe);
         return;
       }
       if (method === 'DELETE') {
         const deleted = mockStore.delete(id);
+        if (deleted) workspaceStore.syncMocksAndPersist(mockStore.list());
         sendJson(res, deleted ? 200 : 404, { deleted }, denyIframe);
         return;
       }
@@ -474,6 +684,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       const parsed = parseOpenApiSpec(asString(body.spec));
       const routes = openApiToMockRoutes(parsed);
       const mounted = mockStore.importRoutes(routes, Boolean(body.replace));
+      workspaceStore.syncMocksAndPersist(mockStore.list());
       sendJson(res, 201, { spec: parsed, mountedCount: mounted.length, routes: mockStore.list() }, denyIframe);
       return;
     }
@@ -873,6 +1084,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     server,
     mockStore,
     webhookStore,
+    workspaceStore,
     start: () =>
       new Promise((resolveStart, rejectStart) => {
         server.once('error', rejectStart);

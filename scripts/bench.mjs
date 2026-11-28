@@ -3,10 +3,13 @@ import {
   analyzeLlmText,
   convertData,
   createDevAnvilServer,
+  DEVANVIL_VERSION,
   diffJsonSemantic,
   diffText,
   generateUuidV7,
   getNextCronRuns,
+  handleMcpMessage,
+  importPostmanCollection,
   parseOpenApiSpec,
   runPipeline,
   scanSecrets,
@@ -61,6 +64,17 @@ paths:
 const sampleSecretLog = `INFO boot ok\nAWS_KEY=AKIAIOSFODNN7EXAMPLE\nDB=postgres://admin:supersecret99@db.internal:5432/app\nEND`;
 const samplePrompt = 'DevAnvil is a zero-dependency local-first developer studio. '.repeat(200);
 
+const samplePostman = JSON.stringify({
+  info: { name: 'Bench Collection', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
+  item: [
+    {
+      name: 'Get Order',
+      request: { method: 'GET', url: { raw: '{{BASE_URL}}/v1/orders/42' }, header: [{ key: 'Accept', value: 'application/json' }] },
+      response: [{ name: '200 OK', code: 200, body: '{"id":42,"ok":true}' }],
+    },
+  ],
+});
+
 const results = [
   bench('UUIDv7 generation (RFC 9562)', 50_000, () => generateUuidV7()),
   bench('JWT HS256 verify (timing-safe)', 10_000, () => verifyJwt(sampleJwt, 'bench-secret-key')),
@@ -71,6 +85,8 @@ const results = [
   bench('Cron next-10 (sparse leap-day 29 Feb)', 5_000, () => getNextCronRuns('0 0 29 2 *', 5, new Date('2026-01-01T00:00:00Z'))),
   bench('Secret Scanner + Redaction (18 rules)', 2_000, () => scanSecrets(sampleSecretLog)),
   bench('OpenAPI 3.0 YAML -> Mock synthesis', 2_000, () => parseOpenApiSpec(sampleOpenApi)),
+  bench('Postman v2.1 Import -> Requests + Mocks', 5_000, () => importPostmanCollection(samplePostman)),
+  bench('MCP JSON-RPC Tool Call (UUIDv7 batch)', 20_000, () => handleMcpMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'devanvil_generate_id', arguments: { kind: 'uuidv7', count: 5 } } })),
   bench('LLM Token Estimator (~2.5k tokens)', 1_000, () => analyzeLlmText(samplePrompt)),
   bench('3-step Pipeline (trim -> sort -> yaml)', 2_000, () => runPipeline(sampleJson, [{ op: 'trim' }, { op: 'json_sort' }, { op: 'json_to_yaml' }])),
 ];
@@ -99,7 +115,7 @@ try {
   await app.stop();
 }
 
-console.log('\nDevAnvil v1.1.0 Performance Benchmark (Node ' + process.version + ')\n');
+console.log(`\nDevAnvil v${DEVANVIL_VERSION} Performance Benchmark (Node ${process.version})\n`);
 console.log('| Benchmark | Ops / sec | Avg Latency |');
 console.log('| :--- | ---: | ---: |');
 for (const r of results) {

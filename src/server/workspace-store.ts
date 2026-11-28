@@ -1,0 +1,318 @@
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { SavedApiRequest } from '../core/importers.js';
+import { isDangerousKey, safeJsonParse } from '../core/security.js';
+import type { MockRoute, MockRouteInput } from './mock-store.js';
+
+export interface WorkspaceEnvironment {
+  id: string;
+  name: string;
+  variables: Record<string, string>;
+}
+
+export interface WorkspaceCollection {
+  id: string;
+  name: string;
+  requests: SavedApiRequest[];
+  createdAt: string;
+}
+
+export interface DevAnvilWorkspaceData {
+  schemaVersion: 1;
+  name: string;
+  activeEnvironmentId: string;
+  environments: WorkspaceEnvironment[];
+  collections: WorkspaceCollection[];
+  mockRoutes: MockRouteInput[];
+  updatedAt: string;
+}
+
+const MAX_COLLECTIONS = 50;
+const MAX_REQUESTS_PER_COLLECTION = 200;
+const MAX_ENVIRONMENTS = 20;
+
+function sanitizeVarMap(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = Object.create(null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const cleanKey = k.trim();
+    if (!cleanKey || isDangerousKey(cleanKey)) continue;
+    out[cleanKey] = typeof v === 'string' ? v : String(v ?? '');
+  }
+  return out;
+}
+
+export class WorkspaceStore {
+  private readonly filePath?: string;
+  private data: DevAnvilWorkspaceData;
+
+  constructor(filePath?: string) {
+    this.filePath = filePath ? path.resolve(filePath) : undefined;
+    this.data = this.createDefaultWorkspace();
+    if (this.filePath && fs.existsSync(this.filePath)) {
+      this.loadFromDisk(this.filePath);
+    }
+  }
+
+  private createDefaultWorkspace(): DevAnvilWorkspaceData {
+    return {
+      schemaVersion: 1,
+      name: 'Default DevAnvil Workspace',
+      activeEnvironmentId: 'env_local',
+      environments: [
+        {
+          id: 'env_local',
+          name: 'Local Dev',
+          variables: {
+            BASE_URL: 'http://127.0.0.1:4321',
+            API_TOKEN: 'demo-local-token',
+          },
+        },
+        {
+          id: 'env_staging',
+          name: 'Staging',
+          variables: {
+            BASE_URL: 'https://staging.example.com',
+            API_TOKEN: 'replace-me',
+          },
+        },
+      ],
+      collections: [
+        {
+          id: 'col_starter',
+          name: 'DevAnvil Starter Requests',
+          createdAt: new Date().toISOString(),
+          requests: [
+            {
+              id: 'req_health',
+              name: 'Local Mock Health Check',
+              method: 'GET',
+              url: '{{BASE_URL}}/mock/health',
+              headers: { Accept: 'application/json' },
+            },
+            {
+              id: 'req_user_mock',
+              name: 'Dynamic Mock User (:id)',
+              method: 'GET',
+              url: '{{BASE_URL}}/mock/users/42?role=admin',
+              headers: { Accept: 'application/json', Authorization: 'Bearer {{API_TOKEN}}' },
+            },
+          ],
+        },
+      ],
+      mockRoutes: [],
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  public isPersistent(): boolean {
+    return Boolean(this.filePath);
+  }
+
+  public getFilePath(): string | undefined {
+    return this.filePath;
+  }
+
+  public getSnapshot(currentMocks?: MockRoute[]): DevAnvilWorkspaceData {
+    return {
+      ...this.data,
+      mockRoutes: currentMocks
+        ? currentMocks.map((r) => ({
+            method: r.method,
+            path: r.path,
+            status: r.status,
+            headers: r.headers,
+            body: r.body,
+            delayMs: r.delayMs,
+            enabled: r.enabled,
+          }))
+        : this.data.mockRoutes,
+    };
+  }
+
+  public getActiveEnvironment(): WorkspaceEnvironment | undefined {
+    return (
+      this.data.environments.find((e) => e.id === this.data.activeEnvironmentId) ??
+      this.data.environments[0]
+    );
+  }
+
+  public setActiveEnvironment(id: string): WorkspaceEnvironment {
+    const found = this.data.environments.find((e) => e.id === id);
+    if (!found) throw new Error(`Environment "${id}" not found`);
+    this.data.activeEnvironmentId = found.id;
+    this.touchAndPersist();
+    return found;
+  }
+
+  public upsertEnvironment(input: { id?: string; name: string; variables: Record<string, string> }): WorkspaceEnvironment {
+    const name = input.name.trim();
+    if (!name) throw new Error('Environment name is required');
+    const vars = sanitizeVarMap(input.variables);
+
+    const existing = input.id ? this.data.environments.find((e) => e.id === input.id) : undefined;
+    if (existing) {
+      existing.name = name;
+      existing.variables = vars;
+      this.touchAndPersist();
+      return existing;
+    }
+
+    if (this.data.environments.length >= MAX_ENVIRONMENTS) {
+      throw new Error(`Maximum of ${MAX_ENVIRONMENTS} environments reached`);
+    }
+    const created: WorkspaceEnvironment = {
+      id: `env_${crypto.randomBytes(4).toString('hex')}`,
+      name,
+      variables: vars,
+    };
+    this.data.environments.push(created);
+    this.touchAndPersist();
+    return created;
+  }
+
+  public deleteEnvironment(id: string): boolean {
+    if (this.data.environments.length <= 1) {
+      throw new Error('Cannot delete the last remaining environment');
+    }
+    const idx = this.data.environments.findIndex((e) => e.id === id);
+    if (idx === -1) return false;
+    this.data.environments.splice(idx, 1);
+    if (this.data.activeEnvironmentId === id) {
+      this.data.activeEnvironmentId = this.data.environments[0]!.id;
+    }
+    this.touchAndPersist();
+    return true;
+  }
+
+  public addCollection(name: string, requests: SavedApiRequest[]): WorkspaceCollection {
+    if (this.data.collections.length >= MAX_COLLECTIONS) {
+      throw new Error(`Maximum of ${MAX_COLLECTIONS} collections reached`);
+    }
+    const cleanName = name.trim() || 'Untitled Collection';
+    const created: WorkspaceCollection = {
+      id: `col_${crypto.randomBytes(4).toString('hex')}`,
+      name: cleanName,
+      requests: requests.slice(0, MAX_REQUESTS_PER_COLLECTION),
+      createdAt: new Date().toISOString(),
+    };
+    this.data.collections.unshift(created);
+    this.touchAndPersist();
+    return created;
+  }
+
+  public saveRequestToCollection(collectionId: string | undefined, request: Omit<SavedApiRequest, 'id'> & { id?: string }): SavedApiRequest {
+    let col = collectionId
+      ? this.data.collections.find((c) => c.id === collectionId)
+      : this.data.collections[0];
+    if (!col) {
+      col = this.addCollection('Saved Requests', []);
+    }
+    if (col.requests.length >= MAX_REQUESTS_PER_COLLECTION) {
+      throw new Error(`Maximum of ${MAX_REQUESTS_PER_COLLECTION} requests per collection reached`);
+    }
+    const saved: SavedApiRequest = {
+      id: request.id || `req_${crypto.randomBytes(4).toString('hex')}`,
+      name: request.name.trim() || `${request.method} ${request.url}`,
+      folder: request.folder,
+      method: request.method.toUpperCase(),
+      url: request.url,
+      headers: sanitizeVarMap(request.headers),
+      body: request.body,
+      notes: request.notes,
+    };
+    col.requests.unshift(saved);
+    this.touchAndPersist();
+    return saved;
+  }
+
+  public deleteCollection(id: string): boolean {
+    const idx = this.data.collections.findIndex((c) => c.id === id);
+    if (idx === -1) return false;
+    this.data.collections.splice(idx, 1);
+    this.touchAndPersist();
+    return true;
+  }
+
+  public importWorkspaceJson(rawJson: string): DevAnvilWorkspaceData {
+    const parsed = safeJsonParse<Record<string, unknown>>(rawJson);
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('Invalid DevAnvil workspace JSON');
+    }
+    const envs = Array.isArray(parsed.environments)
+      ? (parsed.environments as Array<Record<string, unknown>>)
+          .slice(0, MAX_ENVIRONMENTS)
+          .map((e, i) => ({
+            id: typeof e.id === 'string' && e.id ? e.id : `env_${i}`,
+            name: typeof e.name === 'string' && e.name ? e.name : `Env ${i + 1}`,
+            variables: sanitizeVarMap(e.variables),
+          }))
+      : this.data.environments;
+
+    const cols = Array.isArray(parsed.collections)
+      ? (parsed.collections as Array<Record<string, unknown>>)
+          .slice(0, MAX_COLLECTIONS)
+          .map((c, i) => ({
+            id: typeof c.id === 'string' && c.id ? c.id : `col_${i}`,
+            name: typeof c.name === 'string' && c.name ? c.name : `Collection ${i + 1}`,
+            createdAt: typeof c.createdAt === 'string' ? c.createdAt : new Date().toISOString(),
+            requests: Array.isArray(c.requests)
+              ? (c.requests as SavedApiRequest[]).slice(0, MAX_REQUESTS_PER_COLLECTION)
+              : [],
+          }))
+      : this.data.collections;
+
+    const mockRoutes = Array.isArray(parsed.mockRoutes)
+      ? (parsed.mockRoutes as MockRouteInput[]).slice(0, 100)
+      : [];
+
+    this.data = {
+      schemaVersion: 1,
+      name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : this.data.name,
+      activeEnvironmentId:
+        typeof parsed.activeEnvironmentId === 'string' && envs.some((e) => e.id === parsed.activeEnvironmentId)
+          ? parsed.activeEnvironmentId
+          : (envs[0]?.id ?? 'env_local'),
+      environments: envs.length > 0 ? envs : this.data.environments,
+      collections: cols,
+      mockRoutes,
+      updatedAt: new Date().toISOString(),
+    };
+    this.persistToDisk();
+    return this.data;
+  }
+
+  public syncMocksAndPersist(mocks: MockRoute[]): void {
+    this.data.mockRoutes = mocks.map((r) => ({
+      method: r.method,
+      path: r.path,
+      status: r.status,
+      headers: r.headers,
+      body: r.body,
+      delayMs: r.delayMs,
+      enabled: r.enabled,
+    }));
+    this.touchAndPersist();
+  }
+
+  private touchAndPersist(): void {
+    this.data.updatedAt = new Date().toISOString();
+    this.persistToDisk();
+  }
+
+  private loadFromDisk(filePath: string): void {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    this.importWorkspaceJson(raw);
+  }
+
+  private persistToDisk(): void {
+    if (!this.filePath) return;
+    const dir = path.dirname(this.filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    // Atomic write-temp-then-rename to prevent partial/corrupted JSON files
+    const tmpPath = `${this.filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, `${JSON.stringify(this.data, null, 2)}\n`, 'utf8');
+    fs.renameSync(tmpPath, this.filePath);
+  }
+}

@@ -2,6 +2,19 @@
 
 All notable changes to **DevAnvil** are documented in this file.
 
+## [1.2.0] - 2026-11-28
+
+### Added
+- **Zero-Dependency Local MCP Server (`devanvil mcp`)**: Built-in Model Context Protocol JSON-RPC 2.0 stdio server exposing **11 offline DevAnvil tools** (`devanvil_scan_secrets`, `devanvil_scan_directory`, `devanvil_check_env`, `devanvil_openapi_to_mocks`, `devanvil_jwt_audit`, `devanvil_regex_test`, `devanvil_convert_data`, `devanvil_semantic_diff`, `devanvil_llm_tokens`, `devanvil_generate_id`, `devanvil_cron_explain`) for **Claude Code**, **Claude Desktop**, **Cursor**, and **Windsurf**.
+- **Git-Native Persistent Workspaces & Environments (`devanvil.json`)**: Launch with `devanvil serve --workspace ./devanvil.json` to atomically save API Collections, Environments (`{{VAR}}` interpolation), and Live Mock Routes right in your repository — zero accounts, zero cloud lock-in.
+- **Postman v2.1, HAR 1.2 & `.http` Importer**: Import existing Postman collections, browser DevTools HAR captures, and VS Code `.http` files via Web UI (Studio #14) or CLI (`devanvil import <postman|har|http> <file>`) — with 1-click live mounting of captured responses onto `/mock/*`.
+- **Record & Replay Mock Proxy**: Check **"Record response -> Live /mock/*"** in API Studio (`POST /api/proxy` with `recordAsMock: true`) to automatically capture live upstream responses as persistent offline `/mock/*` routes.
+- **Full-Repository Secret Scanner + SARIF 2.1.0**: Run `devanvil scan . --sarif` to recursively scan an entire repository (respecting `.gitignore`, skipping binaries & `node_modules`) and emit GitHub Code Scanning-ready **SARIF 2.1.0** reports with CI exit codes.
+- **Live SSE Stream Tester (with TTFT)**: Test LLM & real-time Server-Sent Events endpoints (`POST /api/proxy/sse`) with **Time-To-First-Token (TTFT)**, per-event delta timing, and full SSRF/DNS-pinning protection.
+- **Interactive JSON Tree Explorer**: Searchable, expandable `<details>` tree view in Data Studio with **1-click Copy JSONPath** on any key or value.
+- **Studio #14 — Workspaces, Import & MCP**: Unified studio for Collections, Environments, Postman/HAR/`.http` import, and 1-click copyable MCP client configs.
+- **Test & Benchmark Coverage**: Expanded test suite to **35/35 passing tests** (including CLI MCP stdio E2E, SARIF 2.1.0 validation, Record-as-Mock replay, SSRF-guarded SSE proxy, and atomic `WorkspaceStore` persistence).
+
 ## [1.1.0] - 2026-11-28
 
 ### Added

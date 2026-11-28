@@ -12,7 +12,31 @@ export * from './core/pipeline.js';
 export * from './core/secrets.js';
 export * from './core/openapi.js';
 export * from './core/llm-tokens.js';
+export * from './core/importers.js';
 export { createDevAnvilServer, DEVANVIL_VERSION, type DevAnvilInstance, type DevAnvilServerOptions } from './server/app.js';
-export { executeProxyRequest, type ProxyRequestInput, type ProxyResponseResult } from './server/http-proxy.js';
+export {
+  executeProxyRequest,
+  executeSseStreamRequest,
+  type ProxyRequestInput,
+  type ProxyResponseResult,
+  type SseCapturedEvent,
+  type SseStreamResult,
+} from './server/http-proxy.js';
 export { MockStore, type MockRoute, type MockRouteInput } from './server/mock-store.js';
 export { WebhookStore, type WebhookEvent } from './server/webhook-store.js';
+export {
+  WorkspaceStore,
+  type DevAnvilWorkspaceData,
+  type WorkspaceCollection,
+  type WorkspaceEnvironment,
+} from './server/workspace-store.js';
+export {
+  executeMcpTool,
+  handleMcpMessage,
+  MCP_PROTOCOL_VERSION,
+  MCP_TOOLS,
+  startMcpStdioServer,
+  type JsonRpcRequest,
+  type JsonRpcResponse,
+  type McpToolDefinition,
+} from './server/mcp.js';
