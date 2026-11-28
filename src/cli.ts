@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { checkOpenApiContractDrift } from './core/contract-drift.js';
 import { convertData, formatSql, type DataFormat } from './core/converters.js';
 import { describeCron, getNextCronRuns, parseTimestamp } from './core/cron.js';
 import {
@@ -23,6 +24,7 @@ import { decodeJwt, signJwt, verifyJwt, type JwtAlgorithm } from './core/jwt.js'
 import { analyzeLlmText, compactContextText } from './core/llm-tokens.js';
 import { analyzeLogs } from './core/log-analyzer.js';
 import { calculateCidr, checkColorContrast, parseChmod } from './core/network.js';
+import { decodeProtobufWire, generatePkceBundle } from './core/oauth-protobuf.js';
 import { openApiToMockRoutes, parseOpenApiSpec } from './core/openapi.js';
 import { runPipeline, type PipelineOpId, type PipelineStep } from './core/pipeline.js';
 import { testRegex } from './core/regex.js';
@@ -153,7 +155,10 @@ ${c.bold('EXAMPLES')}
   devanvil serve --port 4321 --workspace ./devanvil.json
   devanvil mcp
   devanvil run devanvil.json --env Staging --junit report.xml
-  devanvil load https://httpbin.org/get -c 10 -n 50
+  devanvil load https://httpbin.org/get -c 10 -n 50 --max-p95 250
+  devanvil drift openapi.yaml GET /pets/42 response.json --status 200
+  devanvil pkce --endpoint https://auth.example.com/authorize --client-id my-app
+  devanvil proto 089601120774657374696e67
   devanvil explain query-plan.json
   cat app.log | devanvil logs
   devanvil plugins scaffold my-formatter
@@ -211,7 +216,7 @@ async function main(): Promise<void> {
     console.log(
       `  ${c.bold('SSRF Guard:')}    ${allowPrivateProxy ? c.amber('PERMISSIVE (--allow-private-proxy)') : c.green('STRICT (private IPs blocked)')}`,
     );
-    console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies · 17 studios')}`);
+    console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies · 18 studios')}`);
     console.log('');
 
     const shutdown = () => {
@@ -289,8 +294,13 @@ async function main(): Promise<void> {
   if (cmd === 'load') {
     const targetUrl = positionals[1];
     if (!targetUrl) {
-      throw new Error('Usage: devanvil load <url> [-c 10] [-n 50] [--method GET] [--allow-private]');
+      throw new Error('Usage: devanvil load <url> [-c 10] [-n 50] [--method GET] [--max-p95 250] [--min-rps 20] [--allow-private]');
     }
+    const maxP95Ms = flags['max-p95'] !== undefined ? Number(flags['max-p95']) : undefined;
+    const minRps = flags['min-rps'] !== undefined ? Number(flags['min-rps']) : undefined;
+    const maxErrorRatePct = flags['max-error-rate'] !== undefined ? Number(flags['max-error-rate']) : undefined;
+    const hasThresholds = maxP95Ms !== undefined || minRps !== undefined || maxErrorRatePct !== undefined;
+
     const report = await executeLoadTest(
       {
         method: String(flags.method ?? flags.m ?? 'GET'),
@@ -298,11 +308,51 @@ async function main(): Promise<void> {
         totalRequests: Number(flags.n ?? flags.requests ?? 50),
         concurrency: Number(flags.c ?? flags.concurrency ?? 10),
         body: typeof flags.body === 'string' ? flags.body : undefined,
+        ...(hasThresholds ? { thresholds: { maxP95Ms, minRps, maxErrorRatePct } } : {}),
       },
       { allowPrivate: Boolean(flags['allow-private'] || flags['allow-private-proxy']) },
     );
     console.log(JSON.stringify(report, null, 2));
-    if (report.failedRequests > 0) process.exitCode = 1;
+    if (report.failedRequests > 0 || !report.thresholdsPassed) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'drift') {
+    const specFile = positionals[1];
+    const reqMethod = positionals[2];
+    const reqPath = positionals[3];
+    if (!specFile || !reqMethod || !reqPath) {
+      throw new Error('Usage: devanvil drift <openapi.yaml> <method> <path> [response.json-or-stdin] [--status 200]');
+    }
+    const spec = readFileSync(specFile, 'utf8');
+    const body = await readTextOrFile(positionals[4]);
+    const status = flags.status !== undefined ? Number(flags.status) : 200;
+    const report = checkOpenApiContractDrift({ spec, method: reqMethod, path: reqPath, status, body });
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.compatible) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'pkce') {
+    const bundle = generatePkceBundle({
+      verifierLength: flags.length !== undefined ? Number(flags.length) : undefined,
+      authorizationEndpoint: typeof flags.endpoint === 'string' ? flags.endpoint : undefined,
+      clientId: typeof flags['client-id'] === 'string' ? flags['client-id'] : undefined,
+      redirectUri: typeof flags['redirect-uri'] === 'string' ? flags['redirect-uri'] : undefined,
+      scope: typeof flags.scope === 'string' ? flags.scope : undefined,
+    });
+    console.log(JSON.stringify(bundle, null, 2));
+    return;
+  }
+
+  if (cmd === 'proto') {
+    const payload = await readTextOrFile(positionals[1]);
+    const protoSchema = typeof flags.schema === 'string' ? readFileSync(flags.schema, 'utf8') : undefined;
+    const res = decodeProtobufWire(payload, {
+      protoSchema,
+      messageName: typeof flags.message === 'string' ? flags.message : undefined,
+    });
+    console.log(JSON.stringify(res, null, 2));
     return;
   }
 

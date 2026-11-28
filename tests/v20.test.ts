@@ -80,7 +80,7 @@ describe('DevAnvil v2.0: Load Benchmarker, SQL Explain, Log Analyzer, Hardened W
     assert.ok(sqliteReport.insights.some((i) => i.title.includes('Full Table Scan')));
     assert.ok(sqliteReport.insights.some((i) => i.title.includes('Temporary B-Tree')));
 
-    assert.equal(MCP_TOOLS.length, 14);
+    assert.equal(MCP_TOOLS.length, 16);
     const mcpRes = handleMcpMessage({
       jsonrpc: '2.0',
       id: 13,
@@ -272,7 +272,7 @@ describe('DevAnvil v2.0: Load Benchmarker, SQL Explain, Log Analyzer, Hardened W
 
     try {
       const health = await apiJson(appInfo.url, '/api/health');
-      assert.equal(health.json.version, '2.0.0');
+      assert.equal(health.json.version, '2.1.0');
       assert.equal((await fetch(`${appInfo.url}/tools-v20.js`)).status, 200);
 
       // 1. Load test allowed locally + SSRF blocked when allowPrivateProxy=false

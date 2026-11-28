@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { checkOpenApiContractDrift } from '../../core/contract-drift.js';
 import { generateCodeSnippets, parseCurlCommand } from '../../core/curl.js';
 import { interpolateRequestWithEnv } from '../../core/importers.js';
 import { openApiToMockRoutes, parseOpenApiSpec } from '../../core/openapi.js';
@@ -26,7 +27,7 @@ export async function handleNetworkRoutes(
   res: ServerResponse,
   ctx: RouteContext,
 ): Promise<boolean> {
-  const { denyIframe, allowPrivateProxy, mockStore, webhookStore, workspaceStore } = ctx;
+  const { denyIframe, allowPrivateProxy, mockStore, webhookStore, workspaceStore, recorderStore } = ctx;
 
   // API Studio Proxy (with optional Environment Interpolation + Record-to-Mock)
   if (method === 'POST' && pathname === '/api/proxy') {
@@ -67,6 +68,24 @@ export async function handleNetworkRoutes(
       },
       { allowPrivate: allowPrivateProxy },
     );
+
+    // Auto-record proxied API traffic into bounded RecorderStore (sensitive headers redacted)
+    try {
+      const parsedFinal = new URL(result.finalUrl);
+      recorderStore.record({
+        method: reqMethod,
+        url: result.finalUrl,
+        pathname: parsedFinal.pathname || '/',
+        requestHeaders: reqHeaders,
+        ...(reqBody ? { requestBody: reqBody } : {}),
+        status: result.status,
+        responseContentType: result.contentType || 'application/json; charset=utf-8',
+        responseBody: result.body,
+        durationMs: result.timings.totalMs,
+      });
+    } catch {
+      // Non-fatal recorder skip
+    }
 
     let recordedMockPath: string | undefined;
     if (body.recordAsMock === true) {
@@ -245,6 +264,10 @@ export async function handleNetworkRoutes(
         reqBody = resolved.body;
       }
     }
+    const th =
+      body.thresholds && typeof body.thresholds === 'object' && !Array.isArray(body.thresholds)
+        ? (body.thresholds as Record<string, unknown>)
+        : undefined;
     const report = await executeLoadTest(
       {
         method: reqMethod,
@@ -254,10 +277,70 @@ export async function handleNetworkRoutes(
         totalRequests: asOptionalNumber(body.totalRequests),
         concurrency: asOptionalNumber(body.concurrency),
         timeoutMs: asOptionalNumber(body.timeoutMs),
+        ...(th
+          ? {
+              thresholds: {
+                maxP95Ms: asOptionalNumber(th.maxP95Ms),
+                minRps: asOptionalNumber(th.minRps),
+                maxErrorRatePct: asOptionalNumber(th.maxErrorRatePct),
+              },
+            }
+          : {}),
       },
       { allowPrivate: allowPrivateProxy },
     );
     sendJson(res, 200, report, denyIframe);
+    return true;
+  }
+
+  // OpenAPI Contract Drift Detector
+  if (method === 'POST' && pathname === '/api/contract/check') {
+    const body = await readJsonBody(req);
+    const report = checkOpenApiContractDrift({
+      spec: asString(body.spec),
+      method: asString(body.method, 'GET'),
+      path: asString(body.path, '/'),
+      status: asOptionalNumber(body.status) ?? 200,
+      body: asString(body.body, ''),
+    });
+    sendJson(res, 200, report, denyIframe);
+    return true;
+  }
+
+  // Live Traffic Recorder -> Collection / Mocks / Inferred OpenAPI 3.0.3
+  if (method === 'GET' && pathname === '/api/recorder') {
+    sendJson(res, 200, { enabled: recorderStore.isEnabled(), entries: recorderStore.list() }, denyIframe);
+    return true;
+  }
+  if (method === 'DELETE' && pathname === '/api/recorder') {
+    recorderStore.clear();
+    sendJson(res, 200, { cleared: true, entries: [] }, denyIframe);
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/recorder/toggle') {
+    const body = await readJsonBody(req);
+    const enabled = recorderStore.setEnabled(Boolean(body.enabled));
+    sendJson(res, 200, { enabled }, denyIframe);
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/recorder/export') {
+    const body = await readJsonBody(req);
+    const mode = asString(body.mode, 'openapi').toLowerCase();
+    if (mode === 'mocks') {
+      const routes = recorderStore.toMockRoutes();
+      const mounted = mockStore.importRoutes(routes, Boolean(body.replace));
+      workspaceStore.syncMocksAndPersist(mockStore.list());
+      sendJson(res, 201, { mode, mountedCount: mounted.length, routes: mockStore.list() }, denyIframe);
+      return true;
+    }
+    if (mode === 'collection') {
+      const name = asString(body.name, `Recorded Traffic (${new Date().toISOString().slice(0, 10)})`);
+      const collection = workspaceStore.addCollection(name, recorderStore.toSavedRequests());
+      sendJson(res, 201, { mode, collection, requestCount: collection.requests.length }, denyIframe);
+      return true;
+    }
+    const spec = recorderStore.inferOpenApiSpec(asString(body.title, 'Recorded API Spec'));
+    sendJson(res, 200, { mode: 'openapi', spec }, denyIframe);
     return true;
   }
 

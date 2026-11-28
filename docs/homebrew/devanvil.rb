@@ -1,9 +1,9 @@
 # Homebrew Formula template for publishing to a tap (e.g. `abd77o/homebrew-tap`).
 # Install: `brew install abd77o/tap/devanvil`
 class Devanvil < Formula
-  desc "Sovereign zero-dependency offline developer platform (17 Studios, 14 MCP Tools, CLI)"
+  desc "Sovereign zero-dependency offline developer platform (18 Studios, 16 MCP Tools, CLI)"
   homepage "https://github.com/abd77o/devanvil"
-  url "https://github.com/abd77o/devanvil/archive/refs/tags/v2.0.0.tar.gz"
+  url "https://github.com/abd77o/devanvil/archive/refs/tags/v2.1.0.tar.gz"
   license "MIT"
   head "https://github.com/abd77o/devanvil.git", branch: "main"
 
@@ -19,7 +19,7 @@ class Devanvil < Formula
   end
 
   test do
-    assert_match "devanvil v2.0.0", shell_output("#{bin}/devanvil --version")
+    assert_match "devanvil v2.1.0", shell_output("#{bin}/devanvil --version")
     assert_match(/^[0-9a-f-]{36}$/, shell_output("#{bin}/devanvil id uuidv7 --count 1").strip)
   end
 end

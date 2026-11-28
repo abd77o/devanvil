@@ -28,6 +28,7 @@ import {
   parseChmod,
   parseHexColor,
 } from '../../core/network.js';
+import { analyzeOAuthCallback, decodeProtobufWire, generatePkceBundle } from '../../core/oauth-protobuf.js';
 import { PIPELINE_OPERATIONS, runPipeline, type PipelineStep } from '../../core/pipeline.js';
 import { REGEX_PRESETS, testRegex } from '../../core/regex.js';
 import { analyzeEnvFile, scanSecrets } from '../../core/secrets.js';
@@ -61,6 +62,55 @@ export async function handleToolRoutes(
   if (method === 'POST' && pathname === '/api/logs/analyze') {
     const body = await readJsonBody(req);
     sendJson(res, 200, analyzeLogs(asString(body.input)), denyIframe);
+    return true;
+  }
+
+  // OAuth 2.0 / OIDC PKCE Studio & Protobuf Binary Wire Inspector
+  if (method === 'POST' && pathname === '/api/oauth/pkce') {
+    const body = await readJsonBody(req);
+    sendJson(
+      res,
+      200,
+      generatePkceBundle({
+        verifierLength: asOptionalNumber(body.verifierLength),
+        authorizationEndpoint: asOptionalString(body.authorizationEndpoint),
+        clientId: asOptionalString(body.clientId),
+        redirectUri: asOptionalString(body.redirectUri),
+        scope: asOptionalString(body.scope),
+        audience: asOptionalString(body.audience),
+      }),
+      denyIframe,
+    );
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/oauth/analyze-callback') {
+    const body = await readJsonBody(req);
+    sendJson(
+      res,
+      200,
+      analyzeOAuthCallback(asString(body.callbackUrl), {
+        state: asOptionalString(body.expectedState),
+        nonce: asOptionalString(body.expectedNonce),
+        codeVerifier: asOptionalString(body.codeVerifier),
+        codeChallenge: asOptionalString(body.codeChallenge),
+      }),
+      denyIframe,
+    );
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/protobuf/decode') {
+    const body = await readJsonBody(req);
+    const enc = asString(body.encoding, 'auto').toLowerCase();
+    sendJson(
+      res,
+      200,
+      decodeProtobufWire(asString(body.input), {
+        encoding: enc === 'hex' || enc === 'base64' ? enc : 'auto',
+        protoSchema: asOptionalString(body.protoSchema),
+        messageName: asOptionalString(body.messageName),
+      }),
+      denyIframe,
+    );
     return true;
   }
 

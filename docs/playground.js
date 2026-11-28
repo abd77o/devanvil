@@ -1450,6 +1450,90 @@ components:
       },
     },
     {
+      id: 'protobuf-wire-demo',
+      group: 'Pro Studios',
+      name: 'Protobuf Wire Decoder',
+      icon: '🛰️',
+      badge: 'v2.1',
+      subtitle: 'Decode raw binary Protobuf wire payloads (Hex or Base64) directly in your browser with zero dependencies',
+      keywords: ['protobuf', 'proto', 'grpc', 'wire', 'binary', 'hex', 'varint'],
+      render(root) {
+        const hexIn = h('textarea', { rows: 4, value: '0896011208446576416e76696c1801', placeholder: 'Paste Protobuf Hex or Base64…' });
+        const outPre = h('pre', { class: 'code-box' }, '');
+
+        function decodeHexOrB64(str) {
+          const c = str.replace(/\s+/g, '');
+          if (!c) return new Uint8Array();
+          if (c.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(c)) {
+            const arr = new Uint8Array(c.length / 2);
+            for (let i = 0; i < arr.length; i++) arr[i] = parseInt(c.slice(i * 2, i * 2 + 2), 16);
+            return arr;
+          }
+          const bin = atob(c);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          return arr;
+        }
+
+        function run() {
+          try {
+            const bytes = decodeHexOrB64(hexIn.value);
+            const fields = [];
+            let pos = 0;
+            const readVarint = () => {
+              let res = 0n;
+              let shift = 0n;
+              while (pos < bytes.length) {
+                const b = BigInt(bytes[pos++]);
+                res |= (b & 0x7fn) << shift;
+                if ((b & 0x80n) === 0n) return res;
+                shift += 7n;
+              }
+              throw new Error('Truncated varint');
+            };
+            while (pos < bytes.length) {
+              const tag = Number(readVarint());
+              const fieldNumber = tag >>> 3;
+              const wireType = tag & 7;
+              if (wireType === 0) {
+                const v = readVarint();
+                fields.push({ fieldNumber, wireType: 'varint', uint: Number(v), bool: v !== 0n });
+              } else if (wireType === 2) {
+                const len = Number(readVarint());
+                const slice = bytes.slice(pos, pos + len);
+                pos += len;
+                fields.push({ fieldNumber, wireType: 'length-delimited', utf8: new TextDecoder().decode(slice), byteLength: len });
+              } else if (wireType === 5) {
+                const dv = new DataView(bytes.buffer, bytes.byteOffset + pos, 4);
+                pos += 4;
+                fields.push({ fieldNumber, wireType: 'fixed32', uint32: dv.getUint32(0, true), float: dv.getFloat32(0, true) });
+              } else if (wireType === 1) {
+                const dv = new DataView(bytes.buffer, bytes.byteOffset + pos, 8);
+                pos += 8;
+                fields.push({ fieldNumber, wireType: 'fixed64', double: dv.getFloat64(0, true) });
+              } else {
+                throw new Error(`Unsupported wireType ${wireType}`);
+              }
+            }
+            outPre.textContent = JSON.stringify({ byteLength: bytes.length, fields }, null, 2);
+          } catch (err) {
+            outPre.textContent = `Decode error: ${err.message}`;
+          }
+        }
+        hexIn.addEventListener('input', run);
+        run();
+
+        root.appendChild(
+          h(
+            'div',
+            { class: 'grid-2' },
+            h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Protobuf Binary Payload (Hex or Base64)'), hexIn),
+            h('div', { class: 'card' }, h('h2', { class: 'card-title' }, 'Decoded Wire Fields'), outPre),
+          ),
+        );
+      },
+    },
+    {
       id: 'local-mode',
       group: 'Unlock Local Server',
       icon: '⚡',

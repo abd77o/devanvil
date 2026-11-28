@@ -217,7 +217,7 @@ describe('DevAnvil v1.3: Gap Fixes + Collection Runner + TLS/X.509 + WebSocket +
     const certPem = await fs.readFile(certFile, 'utf8');
 
     // 1. Offline PEM inspection + MCP tool #12
-    assert.equal(MCP_TOOLS.length, 14);
+    assert.equal(MCP_TOOLS.length, 16);
     const offlineCerts = inspectPemCertificates(certPem);
     assert.equal(offlineCerts.length, 1);
     assert.ok(offlineCerts[0]?.subject.includes('devanvil.local'));

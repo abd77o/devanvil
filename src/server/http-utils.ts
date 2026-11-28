@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DEFAULT_MAX_BODY_BYTES, safeJsonParse } from '../core/security.js';
 import type { MockStore } from './mock-store.js';
 import type { PluginLoader } from './plugin-loader.js';
+import type { RecorderStore } from './recorder-store.js';
 import type { WebhookStore } from './webhook-store.js';
 import type { WorkspaceStore } from './workspace-store.js';
 
@@ -29,6 +30,7 @@ export interface RouteContext {
   webhookStore: WebhookStore;
   workspaceStore: WorkspaceStore;
   pluginLoader: PluginLoader;
+  recorderStore: RecorderStore;
 }
 
 export function asString(val: unknown, fallback = ''): string {

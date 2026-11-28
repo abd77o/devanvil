@@ -665,6 +665,8 @@
         ['devanvil_inspect_cert', 'Inspect PEM X.509 SSL/TLS certificates offline'],
         ['devanvil_explain_sql', 'Analyze Postgres/SQLite EXPLAIN plans & detect bottlenecks'],
         ['devanvil_analyze_logs', 'NDJSON/log error fingerprinting, P95 latency & secret leak check'],
+        ['devanvil_check_contract_drift', 'Validate real API responses against OpenAPI contracts for breaking drift'],
+        ['devanvil_decode_protobuf', 'Decode raw Protobuf binary wire payloads (+ optional .proto mapping)'],
       ];
 
       paneMcp.appendChild(
@@ -693,7 +695,7 @@
           h(
             'div',
             { class: 'card' },
-            h('h2', { class: 'card-title' }, '14 Offline MCP Tools Exposed to AI Agents'),
+            h('h2', { class: 'card-title' }, '16 Offline MCP Tools Exposed to AI Agents'),
             h(
               'div',
               { class: 'stack' },

@@ -12,15 +12,15 @@
 
 [![Node.js 20+](https://img.shields.io/badge/node-%3E%3D20.0.0-339933?style=flat-square)](https://nodejs.org)
 [![TypeScript Strict](https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square)](tsconfig.json)
-[![Tests Passing](https://img.shields.io/badge/tests-45%2F45%20passing-10b981?style=flat-square)](tests/)
-[![MCP Server](https://img.shields.io/badge/MCP_Server-14_Offline_Tools-38bdf8?style=flat-square)](#ai-agent-mcp-server)
+[![Tests Passing](https://img.shields.io/badge/tests-50%2F50%20passing-10b981?style=flat-square)](tests/)
+[![MCP Server](https://img.shields.io/badge/MCP_Server-16_Offline_Tools-38bdf8?style=flat-square)](#ai-agent-mcp-server)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Offline First](https://img.shields.io/badge/privacy-100%25%20offline%20%7C%200%20telemetry-0f172a?style=flat-square)](SECURITY.md)
 
-**Stop pasting production JWTs, `.env` secrets, OpenAPI specs, SSL certs, SQL query plans, and logs into ad-filled websites.**  
-**DevAnvil v2.0** is the sovereign, self-hosted, **zero-runtime-dependency**, **100% offline** developer platform combining **17 high-craft studios** + **14-tool AI Agent MCP Server** + **Chained API Test Runner** + **HTTP Load Benchmarker** + **Zero-Trust Plugin Sandbox** + CLI & TypeScript SDK in one `176 kB` runtime.
+**Stop pasting production JWTs, `.env` secrets, OpenAPI specs, SSL certs, SQL query plans, Protobuf binaries, and logs into ad-filled websites.**  
+**DevAnvil v2.1** is the sovereign, self-hosted, **zero-runtime-dependency**, **100% offline** developer platform combining **18 high-craft studios** + **16-tool AI Agent MCP Server** + **OpenAPI Contract Drift & Traffic Recorder** + **OAuth2 PKCE & Protobuf Wire Inspector** + **Chained API Test Runner** + **HTTP Load Benchmarker (with CI Thresholds)** + **Worker+VM Plugin Sandbox** in one runtime.
 
-[Try Live Demo](https://abd77o.github.io/devanvil/) · [Quickstart](#30-second-quickstart) · [MCP Server](#ai-agent-mcp-server) · [Studio Gallery](#studio-gallery) · [17 Studios](#17-built-in-studios) · [Benchmarks](#performance-benchmarks) · [CLI & Examples](#cli-and-examples) · [Security](#security-by-design) · [Roadmap](docs/ROADMAP.md)
+[Try Live Demo](https://abd77o.github.io/devanvil/) · [Quickstart](#30-second-quickstart) · [MCP Server](#ai-agent-mcp-server) · [Studio Gallery](#studio-gallery) · [18 Studios](#18-built-in-studios) · [Benchmarks](#performance-benchmarks) · [CLI & Examples](#cli-and-examples) · [Security](#security-by-design) · [Roadmap](docs/ROADMAP.md)
 
 <br />
 
@@ -136,32 +136,33 @@ Estimate BPE tokens across English, Arabic, CJK & code for Claude, GPT, Gemini &
 
 ---
 
-## 17 Built-In Studios
+## 18 Built-In Studios
 
-### Network & API
-1. **API Studio** — CORS-free HTTP/HTTPS client with DNS/TTFB/Total timings, `{{VAR}}` & `{{env.SECRET}}` interpolation, **Record response -> Live `/mock/*`**, **Live SSE Stream Tester (with TTFT)**, Auth Helper, Save-to-Collection, cURL importer, and 4-language codegen.
-2. **Workspaces, Import & MCP** — Git-native `devanvil.json` Collections & Environments manager with **Workspace Secret Audit**, gitignored `devanvil.local.json` overrides, **AES-256-GCM `.anvil` Encrypted Backups**, **Collection Test Runner (with Request Chaining & JUnit XML)**, **Postman v2.1 / HAR 1.2 / `.http` Importer**, and copy-ready **14-Tool MCP** configs.
-3. **TLS, GraphQL & WebSocket** — **X.509 / SSL Certificate Inspector** (offline PEM + live SSRF-guarded TLS handshake), **GraphQL Studio** (queries, variables & 1-click Schema Introspection), and zero-dependency **RFC 6455 WebSocket Live Tester**.
-4. **Mock & Live SSE Webhooks** — Dynamic Mock API server (`/mock/*`) with `:param` routes, custom latency/headers, template interpolation, plus a real-time **SSE Webhook Inspector** (`/hook/:channel`) with 1-click **Replay -> API Studio**.
-5. **OpenAPI -> Instant Mock Server** — Parse OpenAPI 3.x / Swagger 2.0 YAML/JSON specs, resolve `$ref` schemas safely, and **mount every route live at `/mock/*` in one click**.
+### Network, API & Contracts
+1. **API Studio** — CORS-free HTTP/HTTPS client with DNS/TTFB/Total timings, `{{VAR}}` & `{{env.SECRET}}` interpolation, **Record response -> Live `/mock/*`**, auto **Traffic Recording**, **Live SSE Stream Tester (with TTFT)**, Auth Helper, Save-to-Collection, cURL importer, and 4-language codegen.
+2. **Workspaces, Import & MCP** — Git-native `devanvil.json` Collections & Environments manager with **Workspace Secret Audit**, gitignored `devanvil.local.json` overrides, **AES-256-GCM `.anvil` Encrypted Backups**, **Visual Assertions & Request Chaining Builder** (`devanvil run --junit`), **Postman v2.1 / HAR 1.2 / `.http` Importer**, and copy-ready **16-Tool MCP** configs.
+3. **Contract, Auth & Protobuf (New in v2.1!)** — **OpenAPI Contract Drift Detector** (breaking vs warning drift + 0–100 score + `devanvil drift`), **Live Traffic Recorder -> Inferred OpenAPI 3.0.3 / Mocks / Collection**, **OAuth 2.0 / OIDC PKCE (S256) Debugger** (`devanvil pkce`), and **Zero-Dep Protobuf Binary Wire Decoder + `.proto` Schema Mapper** (`devanvil proto`).
+4. **TLS, GraphQL & WebSocket** — **X.509 / SSL Certificate Inspector** (offline PEM + live SSRF-guarded TLS handshake), **GraphQL Studio** (queries, variables & 1-click Schema Introspection), and zero-dependency **RFC 6455 WebSocket Live Tester**.
+5. **Mock & Live SSE Webhooks** — Dynamic Mock API server (`/mock/*`) with `:param` routes, custom latency/headers, template interpolation, plus a real-time **SSE Webhook Inspector** (`/hook/:channel`) with 1-click **Replay -> API Studio**.
+6. **OpenAPI -> Instant Mock Server** — Parse OpenAPI 3.x / Swagger 2.0 YAML/JSON specs, resolve `$ref` schemas safely, and **mount every route live at `/mock/*` in one click**.
 
-### Performance, Database & Extensibility (New in v2.0!)
-6. **Load Bench & SQL Explain** — Concurrent **HTTP Load & Latency Benchmarker** (RPS, P50/P90/P95/P99, throughput & histogram, SSRF-guarded) + **PostgreSQL & SQLite EXPLAIN ANALYZE Visualizer** with heat bars and automated bottleneck detection (Seq Scan, Disk Sort, Cardinality Drift, Nested Loops).
-7. **Log Analyzer & Plugins** — **NDJSON / Server Log Analyzer** (UUID/IP/duration error fingerprinting, P50/P95/P99 latency & leaked secret detection) + **Zero-Trust Sandboxed Local Plugin Engine** (`~/.devanvil/plugins`, isolated `node:vm`, 500ms timeout, 1-click scaffolding).
+### Performance, Database & Extensibility
+7. **Load Bench & SQL Explain** — Concurrent **HTTP Load & Latency Benchmarker** (RPS, P50/P90/P95/P99, Histogram, **Baseline Regression Diff** & **CI Threshold Gates `--max-p95`/`--min-rps`**) + **PostgreSQL & SQLite EXPLAIN ANALYZE Visualizer** with heat bars and automated bottleneck detection.
+8. **Log Analyzer & Plugins** — **NDJSON / Server Log Analyzer** (UUID/IP/duration error fingerprinting, P50/P95/P99 latency & leaked secret detection) + **Hardened Zero-Trust Worker+VM Local Plugin Engine** (`~/.devanvil/plugins`, in-browser code editor, 48MB heap cap, 500ms hard terminate).
 
 ### Security & Identity
-8. **JWT Studio** — Decode, automated **JWT Security Audits**, sign & verify **HS256/384/512, RS256, ES256**, and generate local RSA/EC keypairs.
-9. **Secret & `.env` Guard** — 18 provider patterns + Shannon entropy + sequential alphabet filtering + `.devanvilignore` + `devanvil-ignore` + `devanvil scan --staged --sarif` + `.env` drift validator.
-10. **Crypto, Encoding & IDs** — **AES-256-GCM**, SHA/BLAKE2/HMAC, CSPRNG Password Studio, batch **UUIDv7 / UUIDv4 / ULID / NanoID / API Keys**, and 10 codecs.
+9. **JWT Studio** — Decode, automated **JWT Security Audits**, sign & verify **HS256/384/512, RS256, ES256**, and generate local RSA/EC keypairs.
+10. **Secret & `.env` Guard** — 18 provider patterns + Shannon entropy + sequential alphabet filtering + `.devanvilignore` + `devanvil-ignore` + `devanvil scan --staged --sarif` + `.env` drift validator.
+11. **Crypto, Encoding & IDs** — **AES-256-GCM**, SHA/BLAKE2/HMAC, CSPRNG Password Studio, batch **UUIDv7 / UUIDv4 / ULID / NanoID / API Keys**, and 10 codecs.
 
 ### Data, Code & Ops
-11. **Data Studio** — Bidirectional **JSON ↔ YAML ↔ TOML ↔ CSV ↔ Query**, **Interactive JSON Tree Explorer** (1-click Copy JSONPath), **TypeScript & JSON Schema** codegen, **JSONPath**, and **SQL Formatter**.
-12. **Diff Studio** — Prefix/suffix-trimmed LCS line diff + order-independent **Semantic JSON Structural Diff**.
-13. **Regex & ReDoS Lab** — Highlighted matches, named groups, static ReDoS check, and isolated 250ms `node:vm` sandbox.
-14. **Pipeline Lab ("Recipes")** — Chain up to 25 steps across 31 operations with starter recipes and trace.
-15. **LLM Token & Context Budget Studio** — Offline BPE-calibrated multi-script tokenizer, cost gauges & Smart Context Compactor.
-16. **Cron & Time Studio** — Jump-optimized 5/6-field Cron parser + auto-detecting Epoch ↔ ISO-8601 ↔ RFC-2822 converter.
-17. **Network, Chmod & Color** — IPv4 CIDR subnet calculator, Linux `chmod` matrix, **WCAG 2.1** color contrast checker & HTTP Status reference.
+12. **Data Studio** — Bidirectional **JSON ↔ YAML ↔ TOML ↔ CSV ↔ Query**, **Interactive JSON Tree Explorer** (1-click Copy JSONPath), **TypeScript & JSON Schema** codegen, **JSONPath**, and **SQL Formatter**.
+13. **Diff Studio** — Prefix/suffix-trimmed LCS line diff + order-independent **Semantic JSON Structural Diff**.
+14. **Regex & ReDoS Lab** — Highlighted matches, named groups, static ReDoS check, and isolated 250ms `node:vm` sandbox.
+15. **Pipeline Lab ("Recipes")** — Chain up to 25 steps across 31 operations with starter recipes and trace.
+16. **LLM Token & Context Budget Studio** — Offline BPE-calibrated multi-script tokenizer, cost gauges & Smart Context Compactor.
+17. **Cron & Time Studio** — Jump-optimized 5/6-field Cron parser + auto-detecting Epoch ↔ ISO-8601 ↔ RFC-2822 converter.
+18. **Network, Chmod & Color** — IPv4 CIDR subnet calculator, Linux `chmod` matrix, **WCAG 2.1** color contrast checker & HTTP Status reference.
 
 ---
 
@@ -246,7 +247,7 @@ See [docs/architecture.md](docs/architecture.md) for full details.
 
 ## Security by Design
 
-Verified continuously by our dedicated adversarial security & integration test suite (`tests/` — **45/45 tests passing**). Full threat model in [SECURITY.md](SECURITY.md).
+Verified continuously by our dedicated adversarial security & integration test suite (`tests/` — **50/50 tests passing**). Full threat model in [SECURITY.md](SECURITY.md).
 
 - **Zero Runtime Dependencies (`"dependencies": {}`)**: `npm audit` reports **0 vulnerabilities** and zero transitive supply-chain surface.
 - **SSRF & DNS-Rebinding Guard**: Blocks loopback, RFC1918, `169.254.169.254` (Cloud IMDS), CGNAT, NAT64, IPv4-mapped IPv6, and non-HTTP schemes by default; pins validated IPs on sockets; strips `Authorization`/`Cookie` on cross-origin redirects.

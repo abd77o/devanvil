@@ -2,6 +2,17 @@
 
 All notable changes to **DevAnvil** are documented in this file.
 
+## [2.1.0] - 2026-11-28
+
+### Added — Contract, Auth & Wire Intelligence (18 Studios · 16 MCP Tools · 0 Runtime Deps)
+- **Studio #18 — Contract, Auth & Protobuf (`src/ui/tools-v21.js`)**:
+  - **OpenAPI Contract Drift Detector** (`src/core/contract-drift.ts`, `POST /api/contract/check`, `devanvil drift`, **MCP Tool #15 `devanvil_check_contract_drift`**): Resolves `$ref`/`allOf` schemas and validates real API responses against OpenAPI 3.x / Swagger contracts — detecting breaking drift (`MISSING_REQUIRED_FIELD`, `TYPE_MISMATCH`, `ENUM_VIOLATION`, `UNDOCUMENTED_STATUS`, `NULLABLE_VIOLATION`) and warnings (`UNDOCUMENTED_FIELD`, `FORMAT_MISMATCH`) with a 0–100 compatibility score and CI exit code `1`.
+  - **Live API Traffic Recorder -> OpenAPI 3.0.3 / Mocks / Collection** (`src/server/recorder-store.ts`, `/api/recorder*`): Automatically captures proxied API Studio traffic (redacting sensitive `Authorization`/`Cookie`/`X-API-Key` headers) and exports it in 1 click as an inferred OpenAPI 3.0.3 spec, Live `/mock/*` routes, or a Workspace Collection.
+  - **OAuth 2.0 / OIDC PKCE (RFC 7636) Debugger** (`src/core/oauth-protobuf.ts`, `/api/oauth/pkce`, `/api/oauth/analyze-callback`, `devanvil pkce`): Generates CSPRNG `code_verifier` + `S256` `code_challenge`, `state`, `nonce`, and Authorization URL, and audits redirect callbacks for CSRF `state` mismatch, PKCE challenge integrity, implicit-flow warnings, and JWT `id_token` `nonce` replay protection.
+  - **Zero-Dependency Protobuf Binary Wire Decoder & `.proto` Mapper** (`src/core/oauth-protobuf.ts`, `POST /api/protobuf/decode`, `devanvil proto`, **MCP Tool #16 `devanvil_decode_protobuf`**): Decodes raw Protobuf Hex/Base64 wire payloads (varint, ZigZag `sint`, fixed32/float, fixed64/double, UTF-8/nested messages) with optional `.proto` message schema mapping — also added to the GitHub Pages browser playground (`docs/playground.js`).
+- **Load Benchmarker CI Performance Thresholds (`src/server/load-tester.ts`, `devanvil load`)**: Added k6-style `--max-p95`, `--min-rps`, and `--max-error-rate` thresholds returning `thresholdsPassed` / `thresholdViolations` and CI exit code `1` on performance regressions.
+- **Verification**: **50 / 50 tests passing**, `0` runtime dependencies, strict CSP clean, SEA standalone bundle + blob verified (`14` embedded UI assets).
+
 ## [2.0.0] - 2026-11-28
 
 ### Added — The Sovereign Developer Platform (17 Studios · 14 MCP Tools · 0 Runtime Deps)

@@ -1,5 +1,11 @@
 import { executeProxyRequest } from './http-proxy.js';
 
+export interface LoadTestThresholds {
+  maxP95Ms?: number;
+  minRps?: number;
+  maxErrorRatePct?: number;
+}
+
 export interface LoadTestInput {
   method?: string;
   url: string;
@@ -8,6 +14,7 @@ export interface LoadTestInput {
   totalRequests?: number;
   concurrency?: number;
   timeoutMs?: number;
+  thresholds?: LoadTestThresholds;
 }
 
 export interface LatencyBucket {
@@ -39,6 +46,8 @@ export interface LoadTestReport {
   };
   histogram: LatencyBucket[];
   sampleErrors: string[];
+  thresholdsPassed: boolean;
+  thresholdViolations: string[];
 }
 
 function pct(sorted: number[], p: number): number {
@@ -139,6 +148,23 @@ export async function executeLoadTest(
     };
   });
 
+  const requestsPerSec = Math.round((latencies.length / (totalDurationMs / 1000)) * 10) / 10;
+  const p95 = pct(latencies, 95);
+  const errorRatePct = latencies.length ? Math.round((failed / latencies.length) * 1000) / 10 : 0;
+  const thresholdViolations: string[] = [];
+  const th = input.thresholds;
+  if (th) {
+    if (th.maxP95Ms !== undefined && p95 > th.maxP95Ms) {
+      thresholdViolations.push(`P95 latency ${p95}ms exceeded threshold maxP95Ms=${th.maxP95Ms}ms`);
+    }
+    if (th.minRps !== undefined && requestsPerSec < th.minRps) {
+      thresholdViolations.push(`Throughput ${requestsPerSec} req/s dropped below minRps=${th.minRps}`);
+    }
+    if (th.maxErrorRatePct !== undefined && errorRatePct > th.maxErrorRatePct) {
+      thresholdViolations.push(`Error rate ${errorRatePct}% exceeded maxErrorRatePct=${th.maxErrorRatePct}%`);
+    }
+  }
+
   return {
     url,
     method,
@@ -148,7 +174,7 @@ export async function executeLoadTest(
     succeededRequests: succeeded,
     failedRequests: failed,
     totalDurationMs,
-    requestsPerSec: Math.round((latencies.length / (totalDurationMs / 1000)) * 10) / 10,
+    requestsPerSec,
     throughputKbPerSec: Math.round(((totalBytes / 1024) / (totalDurationMs / 1000)) * 10) / 10,
     statusCodes,
     latencyMs: {
@@ -156,11 +182,13 @@ export async function executeLoadTest(
       mean: latencies.length ? Math.round((sum / latencies.length) * 10) / 10 : 0,
       p50: pct(latencies, 50),
       p90: pct(latencies, 90),
-      p95: pct(latencies, 95),
+      p95,
       p99: pct(latencies, 99),
       max: Math.round(maxVal * 10) / 10,
     },
     histogram,
     sampleErrors,
+    thresholdsPassed: thresholdViolations.length === 0,
+    thresholdViolations,
   };
 }

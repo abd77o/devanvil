@@ -10,13 +10,14 @@ import { assertSafeChannelName, isOriginAllowed } from '../core/security.js';
 import { applySecurityHeaders, readBody, sendJson, type RouteContext } from './http-utils.js';
 import { MockStore } from './mock-store.js';
 import { PluginLoader } from './plugin-loader.js';
+import { RecorderStore } from './recorder-store.js';
 import { handleNetworkRoutes } from './routes/network-routes.js';
 import { handleToolRoutes } from './routes/tools-routes.js';
 import { handleWorkspaceAndPluginRoutes } from './routes/workspace-routes.js';
 import { WebhookStore } from './webhook-store.js';
 import { WorkspaceStore } from './workspace-store.js';
 
-export const DEVANVIL_VERSION = '2.0.0';
+export const DEVANVIL_VERSION = '2.1.0';
 
 export interface DevAnvilServerOptions {
   host?: string;
@@ -89,6 +90,7 @@ export interface DevAnvilInstance {
   webhookStore: WebhookStore;
   workspaceStore: WorkspaceStore;
   pluginLoader: PluginLoader;
+  recorderStore: RecorderStore;
   start: () => Promise<{ host: string; port: number; url: string }>;
   stop: () => Promise<void>;
 }
@@ -111,6 +113,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
   }
   const webhookStore = new WebhookStore();
   const pluginLoader = new PluginLoader(options.pluginsDir);
+  const recorderStore = new RecorderStore();
   const assetCache = new Map<string, CachedAsset>();
 
   const routeCtx: RouteContext = {
@@ -123,6 +126,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     webhookStore,
     workspaceStore,
     pluginLoader,
+    recorderStore,
   };
 
   const server = http.createServer((req, res) => {
@@ -265,6 +269,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
             activeSseClients: webhookStore.totalListeners(),
             workspacePersistent: workspaceStore.isPersistent(),
             collectionsCount: workspaceStore.getSnapshot().collections.length,
+            recordedTrafficCount: recorderStore.list().length,
           },
           security: {
             ssrfGuard: allowPrivateProxy ? 'permissive (private IPs enabled)' : 'strict (private/metadata IPs blocked)',
@@ -393,6 +398,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     webhookStore,
     workspaceStore,
     pluginLoader,
+    recorderStore,
     start: () =>
       new Promise((resolveStart, rejectStart) => {
         server.once('error', rejectStart);

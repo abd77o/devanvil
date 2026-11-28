@@ -1,4 +1,5 @@
 import * as readline from 'node:readline';
+import { checkOpenApiContractDrift } from '../core/contract-drift.js';
 import { convertData, type DataFormat } from '../core/converters.js';
 import { describeCron, getNextCronRuns } from '../core/cron.js';
 import { generateApiKey, generateNanoId, generateUlid, generateUuidV4, generateUuidV7 } from '../core/crypto.js';
@@ -6,6 +7,7 @@ import { diffJsonSemantic, diffText } from '../core/diff.js';
 import { decodeJwt, verifyJwt, type JwtAlgorithm } from '../core/jwt.js';
 import { analyzeLlmText, compactContextText } from '../core/llm-tokens.js';
 import { analyzeLogs } from '../core/log-analyzer.js';
+import { decodeProtobufWire } from '../core/oauth-protobuf.js';
 import { openApiToMockRoutes, parseOpenApiSpec } from '../core/openapi.js';
 import { testRegex } from '../core/regex.js';
 import { analyzeEnvFile, formatSecretsAsSarif, scanDirectory, scanSecrets } from '../core/secrets.js';
@@ -34,7 +36,7 @@ export interface JsonRpcResponse {
 }
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
-export const MCP_SERVER_VERSION = '2.0.0';
+export const MCP_SERVER_VERSION = '2.1.0';
 
 export const MCP_TOOLS: McpToolDefinition[] = [
   {
@@ -207,6 +209,34 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       required: ['input'],
     },
   },
+  {
+    name: 'devanvil_check_contract_drift',
+    description: 'Validate a real API response (method, path, HTTP status, JSON body) against an OpenAPI 3.x / Swagger 2.0 contract to detect breaking schema drift, missing required fields, type/enum/format mismatches, and undocumented fields.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        spec: { type: 'string', description: 'OpenAPI 3.x or Swagger 2.0 YAML/JSON specification.' },
+        method: { type: 'string', description: 'HTTP method (GET, POST, PUT, DELETE, etc.).' },
+        path: { type: 'string', description: 'Actual request path (e.g. /pets/42).' },
+        status: { type: 'number', description: 'Actual HTTP status code (e.g. 200).' },
+        body: { type: 'string', description: 'Actual JSON response body string.' },
+      },
+      required: ['spec', 'method', 'path', 'status', 'body'],
+    },
+  },
+  {
+    name: 'devanvil_decode_protobuf',
+    description: 'Decode raw Protobuf binary wire payloads (hex or base64) offline without external tools, with optional .proto schema mapping for named fields and ZigZag/float/double/nested message decoding.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Raw Protobuf payload encoded as hex or base64.' },
+        protoSchema: { type: 'string', description: 'Optional .proto message schema text to map field numbers to names & types.' },
+        messageName: { type: 'string', description: 'Optional root message name in protoSchema.' },
+      },
+      required: ['input'],
+    },
+  },
 ];
 
 function reqString(args: Record<string, unknown>, key: string): string {
@@ -327,6 +357,21 @@ export function executeMcpTool(name: string, rawArgs: Record<string, unknown> | 
 
     case 'devanvil_analyze_logs':
       return analyzeLogs(reqString(args, 'input'));
+
+    case 'devanvil_check_contract_drift':
+      return checkOpenApiContractDrift({
+        spec: reqString(args, 'spec'),
+        method: reqString(args, 'method'),
+        path: reqString(args, 'path'),
+        status: typeof args.status === 'number' ? args.status : 200,
+        body: reqString(args, 'body'),
+      });
+
+    case 'devanvil_decode_protobuf':
+      return decodeProtobufWire(reqString(args, 'input'), {
+        protoSchema: typeof args.protoSchema === 'string' ? args.protoSchema : undefined,
+        messageName: typeof args.messageName === 'string' ? args.messageName : undefined,
+      });
 
     default:
       throw new Error(`Unknown MCP tool: "${name}"`);

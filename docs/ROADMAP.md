@@ -39,9 +39,17 @@ Our goal is to make **DevAnvil** the undisputed #1 offline-first, zero-dependenc
 - [x] **Collection Runner Request Chaining (`extract`)** — Chain auth tokens & headers across multi-step API test suites
 - [x] **Single Executable Binary Builder (`npm run build:sea`)** + **Composite GitHub Action (`docs/github-action/action.yml`)**
 
-## v2.1+ — Distribution & Next Frontiers
-- [ ] **Publish to npm Registry, Homebrew Tap & GHCR/Docker Hub** (`npx devanvil serve`)
-- [ ] **gRPC / Protobuf Local Studio** (zero-dep wire inspector + `.proto` schema explorer)
-- [ ] **Lightweight Native Desktop Shell** (macOS / Windows / Linux tray icon)
+## v2.1 — Contract, Auth & Wire Intelligence (Shipped!)
+- [x] **OpenAPI Contract Drift Detector (`devanvil drift` + MCP #15)** — Detects breaking schema drift, missing required fields, enum/type/format mismatches with 0–100 score
+- [x] **Live Traffic Recorder -> Inferred OpenAPI 3.0.3 / Mocks / Collections** — Auto-captures API Studio traffic with sensitive headers redacted
+- [x] **OAuth 2.0 / OIDC PKCE (RFC 7636) Debugger (`devanvil pkce`)** — S256 verifier/challenge generator + CSRF state/nonce/JWT callback audit
+- [x] **Zero-Dependency Protobuf Binary Wire Decoder (`devanvil proto` + MCP #16)** — Hex/Base64 wire inspector with optional `.proto` schema mapping
+- [x] **Load Benchmarker CI Performance Thresholds (`--max-p95`, `--min-rps`, `--max-error-rate`)** + **Baseline Regression Diff**
+- [x] **Hardened `node:worker_threads` + no-codegen `node:vm` Plugin Sandbox** + **In-Browser Plugin Editor** + **Visual Assertions/Chaining Builder** + **Real Single-File SEA Bundler**
+
+## v2.2+ — Distribution & Next Frontiers
+- [ ] **Publish to npm Registry (`npx devanvil serve`), Homebrew Tap & GHCR/Docker Hub** (workflows ready in `docs/github-actions-release.yml` & `docs/homebrew/devanvil.rb`)
+- [ ] **Multi-file Git-Friendly Workspaces (`.devanvil/` per-request files)** for large engineering teams
+- [ ] **Lightweight Native Desktop Tray Shell** (macOS / Windows / Linux)
 
 Have an idea? Open a [Feature Request](https://github.com/abd77o/devanvil/issues/new?template=feature_request.md)!

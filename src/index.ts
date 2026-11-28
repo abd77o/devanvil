@@ -17,6 +17,8 @@ export * from './core/tls.js';
 export * from './core/runner.js';
 export * from './core/sql-explain.js';
 export * from './core/log-analyzer.js';
+export * from './core/contract-drift.js';
+export * from './core/oauth-protobuf.js';
 export { createDevAnvilServer, DEVANVIL_VERSION, type DevAnvilInstance, type DevAnvilServerOptions } from './server/app.js';
 export {
   executeProxyRequest,
@@ -31,7 +33,9 @@ export {
   type LatencyBucket,
   type LoadTestInput,
   type LoadTestReport,
+  type LoadTestThresholds,
 } from './server/load-tester.js';
+export { RecorderStore, type RecordedTrafficEntry } from './server/recorder-store.js';
 export {
   executeWebSocketProbe,
   GRAPHQL_INTROSPECTION_QUERY,
