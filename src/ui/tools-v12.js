@@ -711,6 +711,13 @@
               h('button', { type: 'button', class: 'btn btn-xs', onClick: () => copyText(claudeCliCmd, 'Copied Claude Code command') }, 'Copy'),
             ),
             h('pre', { class: 'code-box' }, claudeCliCmd),
+            h(
+              'div',
+              { class: 'row-between' },
+              h('strong', { style: { fontSize: '12.5px' } }, 'Streamable HTTP MCP Endpoint (Live Now)'),
+              h('button', { type: 'button', class: 'btn btn-xs', onClick: () => copyText(`${window.location.origin}/mcp`, 'Copied Streamable HTTP MCP URL') }, 'Copy URL'),
+            ),
+            h('pre', { class: 'code-box' }, `POST ${window.location.origin}/mcp   (JSON-RPC 2.0 · Origin-guarded)`),
           ),
           h(
             'div',

@@ -382,6 +382,38 @@
               'div',
               { class: 'row' },
               h('button', { type: 'button', class: 'btn btn-sm', onClick: saveToCollection }, 'Save to Collection'),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn-ghost btn-sm',
+                  onClick: () => {
+                    const boundary = `----DevAnvilForm${Date.now().toString(16)}`;
+                    const fields = [
+                      ['name', 'devanvil-sample'],
+                      ['mode', 'offline'],
+                    ];
+                    const parts = fields.map(
+                      ([k, v]) => `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`,
+                    );
+                    parts.push(
+                      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="hello.txt"\r\nContent-Type: text/plain\r\n\r\nHello from DevAnvil multipart builder!\r\n--${boundary}--\r\n`,
+                    );
+                    if (method === 'GET' || method === 'HEAD') {
+                      method = 'POST';
+                      methodSel.value = 'POST';
+                    }
+                    const hdrs = parseHeadersText(headersArea.value);
+                    delete hdrs['content-type'];
+                    hdrs['Content-Type'] = `multipart/form-data; boundary=${boundary}`;
+                    headersArea.value = Object.entries(hdrs).map(([k, v]) => `${k}: ${v}`).join('\n');
+                    bodyArea.value = parts.join('');
+                    void refreshCodegen();
+                    toast('Built multipart/form-data payload & Content-Type boundary', 'ok');
+                  },
+                },
+                'Multipart Builder',
+              ),
               h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: refreshCodegen }, 'Generate Code'),
             ),
           ),

@@ -14,7 +14,7 @@
 [![CI](https://github.com/abd77o/devanvil/actions/workflows/ci.yml/badge.svg)](https://github.com/abd77o/devanvil/actions/workflows/ci.yml)
 [![Node.js 20+](https://img.shields.io/badge/node-%3E%3D20.0.0-339933?style=flat-square)](https://nodejs.org)
 [![TypeScript Strict](https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square)](tsconfig.json)
-[![Tests Passing](https://img.shields.io/badge/tests-50%2F50%20passing-10b981?style=flat-square)](tests/)
+[![Tests Passing](https://img.shields.io/badge/tests-64%2F64%20passing-10b981?style=flat-square)](tests/)
 [![MCP Server](https://img.shields.io/badge/MCP_Server-16_Offline_Tools-38bdf8?style=flat-square)](#ai-agent-mcp-server)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Offline First](https://img.shields.io/badge/privacy-100%25%20offline%20%7C%200%20telemetry-0f172a?style=flat-square)](SECURITY.md)
@@ -75,14 +75,16 @@ devanvil serve
 ### Option 3: Try Instantly in Your Browser (Zero Install)
 👉 **[Open DevAnvil Live Playground](https://abd77o.github.io/devanvil/)** — 100% client-side, zero network calls, zero login.
 
-### Option 4: 1-Line Installer or Docker (`read_only` + `cap_drop: ALL`)
+### Option 4: 1-Line Standalone Binary (SHA-256 Verified) or Docker (`read_only` + `cap_drop: ALL`)
 ```bash
 curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/main/install.sh | bash
 # or Docker:
 git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d
 ```
 
-Open **`http://127.0.0.1:4321`** — press **`⌘K`** (macOS) or **`Ctrl+K`** (Windows/Linux) to jump across all **18 studios**. Want Git-native persistence for your team's Collections, Environments & Mock routes? Run `devanvil serve --workspace ./devanvil.json` (use `{{env.SECRET}}` or gitignored `devanvil.local.json` to keep secrets out of Git!).
+> **Tip:** `npx devanvil serve` / `npm install -g devanvil` / `brew install abd77o/tap/devanvil` is ~200 KB and runs instantly with zero OS prompts. Standalone Node SEA binaries (~75–100 MB) are unsigned community builds — on macOS/Windows you may see a standard Gatekeeper/SmartScreen prompt on first run (every binary is verified fail-closed against its `.sha256` checksum by `install.sh` / `install.ps1`).
+
+Open **`http://127.0.0.1:4321`** — press **`⌘K` / `Ctrl+K`** to jump across all **18 studios**, press **`⌘Enter` / `Ctrl+Enter`** to run the active studio action, or deep-link directly via URL hash (e.g. `/#jwt-studio`, `/#data-studio`). Need HTTP MCP transport? Send JSON-RPC 2.0 to **`POST http://127.0.0.1:4321/mcp`** (Streamable HTTP) or run **`devanvil mcp`** over `stdio`. Want Git-native persistence for your team's Collections, Environments & Mock routes? Run `devanvil serve --workspace ./devanvil.json` (use `{{env.SECRET}}` or gitignored `devanvil.local.json` to keep secrets out of Git!).
 
 ---
 

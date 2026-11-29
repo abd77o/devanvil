@@ -10,13 +10,13 @@
     group: 'Data & Code',
     name: 'Data Studio',
     icon: '{}',
-    subtitle: 'Bidirectional JSON ↔ YAML ↔ TOML ↔ CSV ↔ TypeScript ↔ JSON Schema, JSONPath & SQL',
-    keywords: ['json', 'yaml', 'toml', 'csv', 'typescript', 'schema', 'jsonpath', 'sql', 'format', 'convert'],
+    subtitle: 'Bidirectional JSON ↔ YAML ↔ TOML ↔ CSV ↔ XML ↔ TypeScript ↔ JSON Schema, JSONPath & SQL',
+    keywords: ['json', 'yaml', 'toml', 'csv', 'xml', 'typescript', 'schema', 'jsonpath', 'sql', 'format', 'convert'],
     render(root) {
       const fromSel = h(
         'select',
         { style: { width: '125px' } },
-        ['json', 'yaml', 'toml', 'csv', 'query'].map((f) => h('option', { value: f }, f.toUpperCase())),
+        ['json', 'yaml', 'toml', 'csv', 'xml', 'query'].map((f) => h('option', { value: f }, f.toUpperCase())),
       );
       const toSel = h(
         'select',
@@ -26,6 +26,7 @@
           ['json', 'JSON'],
           ['toml', 'TOML'],
           ['csv', 'CSV'],
+          ['xml', 'XML'],
           ['query', 'URL Query'],
           ['typescript', 'TypeScript Types'],
           ['jsonschema', 'JSON Schema'],

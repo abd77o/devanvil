@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { checkOpenApiContractDrift } from '../src/core/contract-drift.js';
-import { parseToml, parseYaml } from '../src/core/converters.js';
+import { convertData, parseToml, parseXml, parseYaml, stringifyXml } from '../src/core/converters.js';
 import { parseCron } from '../src/core/cron.js';
 import { deriveKey } from '../src/core/crypto.js';
 import { parseCurlCommand } from '../src/core/curl.js';
@@ -251,5 +251,116 @@ describe('Security & Line-by-Line Audit Regression Suite', () => {
     const ps1 = readFileSync('install.ps1', 'utf8');
     assert.match(ps1, /SHA-256 verification failed: unable to download/);
     assert.match(ps1, /\^\[a-f0-9\]\{64\}\$/);
+  });
+
+  it('converts XML bidirectionally, blocks XXE/DOCTYPE declarations, and caps XML nesting depth', () => {
+    const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <!-- comment -->
+      <service env="prod">
+        <name>DevAnvil</name>
+        <port>4321</port>
+        <tag>cli</tag>
+        <tag>mcp</tag>
+        <note><![CDATA[a < b & c]]></note>
+      </service>`;
+    const parsed = parseXml(sampleXml) as { service: Record<string, unknown> };
+    assert.equal(parsed.service['@env'], 'prod');
+    assert.equal(parsed.service.name, 'DevAnvil');
+    assert.equal(parsed.service.port, 4321);
+    assert.deepEqual(parsed.service.tag, ['cli', 'mcp']);
+    assert.equal(parsed.service.note, 'a < b & c');
+
+    const roundTripXml = stringifyXml(parsed);
+    assert.match(roundTripXml, /<service env="prod">/);
+    assert.match(roundTripXml, /<name>DevAnvil<\/name>/);
+
+    const viaConverter = convertData('{"app":{"ok":true,"deps":0}}', 'json', 'xml');
+    assert.match(viaConverter, /<ok>true<\/ok>/);
+    const viaMcp = executeMcpTool('devanvil_convert_data', {
+      input: '<cfg><deps>0</deps></cfg>',
+      from: 'xml',
+      to: 'json',
+    }) as { output: string };
+    assert.deepEqual(JSON.parse(viaMcp.output), { cfg: { deps: 0 } });
+
+    // XXE / DOCTYPE / ENTITY must be blocked
+    assert.throws(() => parseXml('<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><a/>'), /XXE safety/i);
+    // Excessive XML nesting depth must be rejected
+    const deepXml = `${'<a>'.repeat(40)}x${'</a>'.repeat(40)}`;
+    assert.throws(() => parseXml(deepXml), /depth limit/i);
+  });
+
+  it('serves Streamable HTTP MCP (GET/POST /mcp) with JSON-RPC 2.0, batching, notifications & Origin Guard', async () => {
+    const { server } = createDevAnvilServer({ host: '127.0.0.1', port: 0, allowPrivateProxy: false });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const meta = await fetch(`${base}/mcp`);
+      assert.equal(meta.status, 200);
+      const metaJson = (await meta.json()) as { transport: string; toolsCount: number };
+      assert.equal(metaJson.transport, 'streamable-http');
+      assert.equal(metaJson.toolsCount, 16);
+
+      // Cross-origin POST /mcp must be rejected by Origin Guard
+      const evil = await fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+      assert.equal(evil.status, 403);
+
+      // Valid JSON-RPC tools/call over Streamable HTTP
+      const call = await fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 42,
+          method: 'tools/call',
+          params: { name: 'devanvil_generate_id', arguments: { kind: 'uuidv7', count: 1 } },
+        }),
+      });
+      assert.equal(call.status, 200);
+      assert.ok(call.headers.get('mcp-protocol-version'));
+      const callJson = (await call.json()) as { id: number; result: { content: Array<{ text: string }> } };
+      assert.equal(callJson.id, 42);
+      assert.match(callJson.result.content[0]!.text, /ids/);
+
+      // Notification returns 202 Accepted with empty body
+      const notif = await fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      });
+      assert.equal(notif.status, 202);
+
+      // Batch JSON-RPC request
+      const batch = await fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify([
+          { jsonrpc: '2.0', id: 1, method: 'ping' },
+          { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+        ]),
+      });
+      assert.equal(batch.status, 200);
+      const batchJson = (await batch.json()) as Array<{ id: number }>;
+      assert.equal(batchJson.length, 2);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('wires URL #hash deep-linking, Ctrl+Enter shortcut & Multipart Builder in Studio UI', () => {
+    const appJs = readFileSync('src/ui/app.js', 'utf8');
+    assert.match(appJs, /hashchange/);
+    assert.match(appJs, /history\.replaceState/);
+    assert.match(appJs, /e\.key === 'Enter'/);
+
+    const netJs = readFileSync('src/ui/tools-network.js', 'utf8');
+    assert.match(netJs, /multipart\/form-data; boundary=/);
   });
 });

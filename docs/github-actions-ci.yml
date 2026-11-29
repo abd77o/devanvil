@@ -20,11 +20,23 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20, 22]
+        include:
+          - os: ubuntu-latest
+            node-version: 20
+            primary: true
+          - os: ubuntu-latest
+            node-version: 22
+            primary: false
+          - os: macos-latest
+            node-version: 20
+            primary: false
+          - os: windows-latest
+            node-version: 20
+            primary: false
 
     steps:
       - name: Checkout repository
@@ -44,6 +56,8 @@ jobs:
         run: npm ci
 
       - name: Syntax check Studio UI, Playground, Scripts & Shell Installer
+        if: runner.os != 'Windows'
+        shell: bash
         run: |
           for f in src/ui/*.js docs/playground.js scripts/*.mjs examples/*.mjs; do node --check "$f"; done
           bash -n install.sh
@@ -57,11 +71,16 @@ jobs:
       - name: Run full unit, adversarial security, server & CLI test suite
         run: npm test
 
+      - name: Measure native Node.js test coverage (0 external deps)
+        if: matrix.primary == true
+        run: npm run test:coverage
+
       - name: Dogfood DevAnvil Repo Secret Scanner (SARIF 2.1.0)
+        if: matrix.primary == true
         run: node dist/cli.js scan . --sarif > devanvil-secrets.sarif
 
       - name: Upload SARIF report to GitHub Code Scanning
-        if: matrix.node-version == 20 && github.event_name != 'pull_request'
+        if: matrix.primary == true && github.event_name != 'pull_request'
         continue-on-error: true
         uses: github/codeql-action/upload-sarif@v4
         with:
@@ -69,12 +88,38 @@ jobs:
           category: devanvil-secret-scanner
 
       - name: Verify Standalone SEA bundle build
-        if: matrix.node-version == 20
+        if: matrix.primary == true
         run: npm run build:sea && node sea-build/devanvil-bundle.cjs --version
 
       - name: Verify npm tarball packaging
+        if: matrix.primary == true
         run: npm pack --dry-run
 
       - name: Verify Docker image build
-        if: matrix.node-version == 20
+        if: matrix.primary == true
         run: docker build -t devanvil:ci-check .
+
+  browser-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install & build DevAnvil
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install Playwright Chromium (ephemeral CI runner only)
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run headless Chromium E2E across all 18 Studios
+        run: node scripts/e2e-ui.mjs

@@ -6,8 +6,9 @@ import { createRequire } from 'node:module';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { assertSafeChannelName, isOriginAllowed } from '../core/security.js';
+import { assertSafeChannelName, isOriginAllowed, safeJsonParse } from '../core/security.js';
 import { applySecurityHeaders, readBody, sendJson, type RouteContext } from './http-utils.js';
+import { handleMcpMessage, MCP_PROTOCOL_VERSION, MCP_TOOLS, type JsonRpcRequest } from './mcp.js';
 import { MockStore } from './mock-store.js';
 import { PluginLoader } from './plugin-loader.js';
 import { RecorderStore } from './recorder-store.js';
@@ -231,7 +232,82 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       return;
     }
 
-    // 3. Internal Workbench API: /api/*
+    // 3. MCP Streamable HTTP Transport: GET/POST /mcp (JSON-RPC 2.0)
+    if (pathname === '/mcp') {
+      if (method === 'GET') {
+        sendJson(
+          res,
+          200,
+          {
+            name: 'devanvil',
+            version: DEVANVIL_VERSION,
+            protocolVersion: MCP_PROTOCOL_VERSION,
+            transport: 'streamable-http',
+            endpoint: '/mcp',
+            toolsCount: MCP_TOOLS.length,
+          },
+          denyIframe,
+        );
+        return;
+      }
+      if (method === 'POST') {
+        if (!isOriginAllowed(req.headers.origin, req.headers.host)) {
+          sendJson(res, 403, { error: 'Forbidden: cross-origin MCP request blocked by DevAnvil Origin Guard' }, denyIframe);
+          return;
+        }
+        const raw = await readBody(req);
+        if (!raw.trim()) {
+          sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Empty JSON-RPC body' } }, denyIframe);
+          return;
+        }
+        let parsed: unknown;
+        try {
+          parsed = safeJsonParse<unknown>(raw);
+        } catch {
+          sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: invalid JSON' } }, denyIframe);
+          return;
+        }
+        res.setHeader('MCP-Protocol-Version', MCP_PROTOCOL_VERSION);
+        if (Array.isArray(parsed)) {
+          if (parsed.length === 0 || parsed.length > 20) {
+            sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Batch must contain 1..20 requests' } }, denyIframe);
+            return;
+          }
+          const responses = parsed
+            .map((item) =>
+              item && typeof item === 'object' && !Array.isArray(item)
+                ? handleMcpMessage(item as JsonRpcRequest)
+                : { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } },
+            )
+            .filter((r) => r !== null);
+          if (responses.length === 0) {
+            applySecurityHeaders(res, denyIframe);
+            res.writeHead(202);
+            res.end();
+            return;
+          }
+          sendJson(res, 200, responses, denyIframe);
+          return;
+        }
+        if (!parsed || typeof parsed !== 'object') {
+          sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }, denyIframe);
+          return;
+        }
+        const response = handleMcpMessage(parsed as JsonRpcRequest);
+        if (!response) {
+          applySecurityHeaders(res, denyIframe);
+          res.writeHead(202);
+          res.end();
+          return;
+        }
+        sendJson(res, 200, response, denyIframe);
+        return;
+      }
+      sendJson(res, 405, { error: 'Method Not Allowed (use GET or POST /mcp)' }, denyIframe);
+      return;
+    }
+
+    // 4. Internal Workbench API: /api/*
     if (pathname.startsWith('/api/')) {
       if (method !== 'GET' && method !== 'HEAD') {
         if (!isOriginAllowed(req.headers.origin, req.headers.host)) {

@@ -114,13 +114,13 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'devanvil_convert_data',
-    description: 'Convert structured data between json, yaml, toml, csv, query, typescript interfaces, and json-schema offline.',
+    description: 'Convert structured data between json, yaml, toml, csv, xml, query, typescript interfaces, and json-schema offline.',
     inputSchema: {
       type: 'object',
       properties: {
         input: { type: 'string', description: 'Input data text.' },
-        from: { type: 'string', enum: ['json', 'yaml', 'toml', 'csv', 'query'] },
-        to: { type: 'string', enum: ['json', 'json-minified', 'yaml', 'toml', 'csv', 'query', 'typescript', 'json-schema'] },
+        from: { type: 'string', enum: ['json', 'yaml', 'toml', 'csv', 'xml', 'query'] },
+        to: { type: 'string', enum: ['json', 'json-minified', 'yaml', 'toml', 'csv', 'xml', 'query', 'typescript', 'json-schema'] },
       },
       required: ['input', 'from', 'to'],
     },
@@ -300,7 +300,7 @@ export function executeMcpTool(name: string, rawArgs: Record<string, unknown> | 
       return {
         output: convertData(
           reqString(args, 'input'),
-          reqString(args, 'from') as 'json' | 'yaml' | 'toml' | 'csv' | 'query',
+          reqString(args, 'from') as 'json' | 'yaml' | 'toml' | 'csv' | 'xml' | 'query',
           normalizedTo,
           isMinified ? { minify: true } : undefined,
         ),

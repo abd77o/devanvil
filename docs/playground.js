@@ -1256,9 +1256,9 @@ components:
             h(
               'div',
               { class: 'card' },
-              h('div', { class: 'row-between' }, h('h2', { class: 'card-title' }, 'Connect AI Agents (Claude Code / Cursor / Windsurf) — 12 Offline MCP Tools'), h('button', { type: 'button', class: 'btn btn-xs btn-primary', onClick: () => copyText(mcpCfg, 'Copied MCP config!') }, 'Copy MCP Config')),
+              h('div', { class: 'row-between' }, h('h2', { class: 'card-title' }, 'Connect AI Agents (Claude Code / Cursor / Windsurf) — 16 Offline MCP Tools'), h('button', { type: 'button', class: 'btn btn-xs btn-primary', onClick: () => copyText(mcpCfg, 'Copied MCP config!') }, 'Copy MCP Config')),
               h('pre', { class: 'code-box' }, mcpCfg),
-              h('div', { class: 'finding pass' }, 'Claude Code 1-liner: claude mcp add devanvil -- devanvil mcp'),
+              h('div', { class: 'finding pass' }, 'Claude Code 1-liner: claude mcp add devanvil -- devanvil mcp   |   Streamable HTTP: POST http://127.0.0.1:4321/mcp'),
             ),
           ),
         );
@@ -1552,11 +1552,12 @@ components:
       id: 'local-mode',
       group: 'Unlock Local Server',
       icon: '⚡',
-      name: 'Full 17-Studio Local Mode',
-      badge: 'v2.0',
-      subtitle: 'Run DevAnvil v2.0 locally: HTTP Load Benchmarker, Zero-Trust Plugins, Collection Runner (Chaining + JUnit), TLS/GraphQL/WS & 14-Tool MCP Server',
-      keywords: ['api', 'mock', 'webhook', 'sse', 'proxy', 'install', 'cli', 'mcp', 'tls', 'websocket', 'load', 'plugin'],
+      name: 'Full 18-Studio Local Mode',
+      badge: 'v2.1',
+      subtitle: 'Run DevAnvil v2.1 locally: Contract Drift, Traffic Recorder, OAuth2 PKCE, Protobuf Wire, HTTP Load Bench, Worker+VM Plugins & 16-Tool MCP Server (stdio + HTTP)',
+      keywords: ['api', 'mock', 'webhook', 'sse', 'proxy', 'install', 'cli', 'mcp', 'tls', 'websocket', 'load', 'plugin', 'drift', 'pkce', 'protobuf'],
       render(root) {
+        const npxCmd = 'npx devanvil serve';
         const oneLiner = 'curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/main/install.sh | bash';
         const dockerCmd = 'git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d';
         root.appendChild(
@@ -1566,16 +1567,18 @@ components:
             h(
               'div',
               { class: 'card' },
-              h('h2', { class: 'card-title' }, 'Why Run DevAnvil v2.0 Locally?'),
-              h('div', { class: 'finding pass' }, 'Built-In Zero-Dep MCP Server (devanvil mcp) exposing 14 offline tools to Claude Code, Cursor & Windsurf'),
-              h('div', { class: 'finding pass' }, 'Concurrent HTTP Load Benchmarker (devanvil load — RPS, P50/P90/P95/P99 & Histogram) + SQL EXPLAIN Visualizer + Log Fingerprinting'),
-              h('div', { class: 'finding pass' }, 'Zero-Trust VM Local Plugin API (~/.devanvil/plugins) + Collection Runner with Request Chaining & JUnit XML (devanvil run)'),
-              h('div', { class: 'finding pass' }, 'Git-Native Workspaces ({{env.VAR}} + .anvil AES-256-GCM) + CORS-Free API/SSE/GraphQL/WebSocket/TLS + SARIF Secret Scanner'),
+              h('h2', { class: 'card-title' }, 'Why Run DevAnvil v2.1 Locally?'),
+              h('div', { class: 'finding pass' }, 'Built-In Zero-Dep MCP Server (stdio: devanvil mcp · Streamable HTTP: POST /mcp) exposing 16 offline tools to Claude Code, Cursor & Windsurf'),
+              h('div', { class: 'finding pass' }, 'OpenAPI Contract Drift Detector + Live Traffic Recorder (-> OpenAPI / Mocks) + OAuth2 PKCE + Protobuf Wire Decoder + Bidirectional XML'),
+              h('div', { class: 'finding pass' }, 'Concurrent HTTP Load Benchmarker (CI Thresholds: --max-p95 / --min-rps) + SQL EXPLAIN Visualizer + Log Fingerprinting'),
+              h('div', { class: 'finding pass' }, 'Zero-Trust Worker+VM Local Plugin API (48MB/500ms cap) + Chained Collection Runner (JUnit XML) + Git-Native Workspaces (.anvil AES-256-GCM)'),
             ),
             h(
               'div',
               { class: 'card' },
-              h('div', { class: 'row-between' }, h('h2', { class: 'card-title' }, '1-Line Install (Linux / macOS — Node 20+)'), h('button', { class: 'btn btn-primary btn-sm', type: 'button', onClick: () => copyText(oneLiner) }, 'Copy')),
+              h('div', { class: 'row-between' }, h('h2', { class: 'card-title' }, 'Instant Run via npx (~200 KB, 0 runtime deps, Node 20+)'), h('button', { class: 'btn btn-primary btn-sm', type: 'button', onClick: () => copyText(npxCmd) }, 'Copy')),
+              h('pre', { class: 'code-box' }, npxCmd),
+              h('div', { class: 'row-between' }, h('h2', { class: 'card-title' }, 'Standalone Binary Installer (SHA-256 Verified, No Node.js Required)'), h('button', { class: 'btn btn-sm', type: 'button', onClick: () => copyText(oneLiner) }, 'Copy')),
               h('pre', { class: 'code-box' }, oneLiner),
               h('div', { class: 'row-between' }, h('h2', { class: 'card-title' }, 'Hardened Docker Compose (read_only + cap_drop: ALL)'), h('button', { class: 'btn btn-sm', type: 'button', onClick: () => copyText(dockerCmd) }, 'Copy')),
               h('pre', { class: 'code-box' }, dockerCmd),
@@ -1622,6 +1625,10 @@ components:
   function selectTool(id) {
     const tool = tools.find((t) => t.id === id) || tools[0];
     activeId = tool.id;
+    try {
+      const desired = `#${activeId}`;
+      if (window.location.hash !== desired) history.replaceState(null, '', desired);
+    } catch { /* ignore */ }
     titleEl.textContent = tool.name;
     descEl.textContent = tool.subtitle;
     workspace.textContent = '';
@@ -1693,5 +1700,10 @@ components:
     copyText(document.getElementById('installCmd').textContent, 'Copied 1-line install command!');
   });
 
-  selectTool('openapi-mock');
+  const initialHash = (window.location.hash || '').replace(/^#\/?/, '').trim();
+  window.addEventListener('hashchange', () => {
+    const hId = (window.location.hash || '').replace(/^#\/?/, '').trim();
+    if (hId && hId !== activeId && tools.some((t) => t.id === hId)) selectTool(hId);
+  });
+  selectTool(initialHash || 'openapi-mock');
 })();
