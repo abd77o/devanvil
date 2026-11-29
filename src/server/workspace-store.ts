@@ -499,9 +499,10 @@ export class WorkspaceStore {
     if (!this.filePath) return;
     const dir = path.dirname(this.filePath);
     fs.mkdirSync(dir, { recursive: true });
-    // Atomic write-temp-then-rename to prevent partial/corrupted JSON files
-    const tmpPath = `${this.filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, `${JSON.stringify(this.data, null, 2)}\n`, 'utf8');
+    // Atomic write-temp-then-rename with unpredictable suffix & restricted owner-only permissions
+    const suffix = crypto.randomBytes(6).toString('hex');
+    const tmpPath = `${this.filePath}.${process.pid}.${suffix}.tmp`;
+    fs.writeFileSync(tmpPath, `${JSON.stringify(this.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmpPath, this.filePath);
   }
 }

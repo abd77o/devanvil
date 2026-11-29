@@ -93,29 +93,39 @@ export function decodeJwt(token: string, nowSec = Math.floor(Date.now() / 1000))
     });
   }
 
+  const safeIso = (epochSec: number): string | undefined => {
+    const ms = epochSec * 1000;
+    if (!Number.isFinite(ms)) return undefined;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+  };
+
   if (typeof payload.iat === 'number') {
-    timestamps.iat = new Date(payload.iat * 1000).toISOString();
+    const iso = safeIso(payload.iat);
+    if (iso) timestamps.iat = iso;
   }
   if (typeof payload.nbf === 'number') {
-    timestamps.nbf = new Date(payload.nbf * 1000).toISOString();
+    const iso = safeIso(payload.nbf);
+    if (iso) timestamps.nbf = iso;
     timestamps.notYetValid = nowSec < payload.nbf;
     if (timestamps.notYetValid) {
       audit.push({
         severity: 'warning',
         code: 'NOT_YET_VALID',
-        message: `Token is not valid yet (nbf: ${timestamps.nbf}).`,
+        message: `Token is not valid yet (nbf: ${timestamps.nbf ?? payload.nbf}).`,
       });
     }
   }
   if (typeof payload.exp === 'number') {
-    timestamps.exp = new Date(payload.exp * 1000).toISOString();
+    const iso = safeIso(payload.exp);
+    if (iso) timestamps.exp = iso;
     timestamps.expiresInSeconds = payload.exp - nowSec;
     timestamps.expired = nowSec >= payload.exp;
     if (timestamps.expired) {
       audit.push({
         severity: 'warning',
         code: 'TOKEN_EXPIRED',
-        message: `Token expired at ${timestamps.exp}.`,
+        message: `Token expired at ${timestamps.exp ?? payload.exp}.`,
       });
     } else if (typeof payload.iat === 'number' && payload.exp - payload.iat > 86400 * 30) {
       audit.push({
@@ -127,7 +137,7 @@ export function decodeJwt(token: string, nowSec = Math.floor(Date.now() / 1000))
       audit.push({
         severity: 'pass',
         code: 'VALID_EXP',
-        message: `Expiration claim set (${timestamps.exp}).`,
+        message: `Expiration claim set (${timestamps.exp ?? payload.exp}).`,
       });
     }
   } else {
@@ -257,8 +267,8 @@ export function verifyJwt(
     };
   }
 
-  // Prevent RSA/EC public-key-as-HMAC algorithm confusion when PEM key is passed with HS*
-  if (alg in HMAC_ALGOS && /-----BEGIN (PUBLIC|RSA PUBLIC|EC PUBLIC|CERTIFICATE) KEY-----/.test(secretOrPublicKey)) {
+  // Prevent RSA/EC public-key or X.509 certificate-as-HMAC algorithm confusion when PEM key/cert is passed with HS*
+  if (alg in HMAC_ALGOS && /-----BEGIN (?:(?:RSA |EC )?PUBLIC KEY|CERTIFICATE)-----/.test(secretOrPublicKey)) {
     return {
       valid: false,
       signatureValid: false,

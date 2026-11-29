@@ -1,4 +1,5 @@
-import { Script } from 'node:vm';
+import { createContext, Script } from 'node:vm';
+import { sanitizeObject } from './security.js';
 
 export interface ReDoSAnalysis {
   risk: 'safe' | 'caution' | 'high';
@@ -337,6 +338,9 @@ export function testRegex(
   if (text.length > 250_000) {
     throw new Error('Test input exceeds 250,000 character safety limit');
   }
+  if (typeof options.replacement === 'string' && options.replacement.length > 10_000) {
+    throw new Error('Replacement string exceeds 10,000 character safety limit');
+  }
 
   const sanitizedFlags = Array.from(new Set(flags.split('').filter((f) => VALID_FLAGS.has(f)))).join('');
   // Validate regex syntax upfront
@@ -356,9 +360,10 @@ export function testRegex(
     maxMatches,
     result: { matches: [] as RegexMatchItem[], truncated: false, replaced: undefined as string | undefined },
   };
+  const ctx = createContext(sandbox, { codeGeneration: { strings: false, wasm: false } });
 
   try {
-    REGEX_RUNNER_SCRIPT.runInNewContext(sandbox, { timeout: timeoutMs });
+    REGEX_RUNNER_SCRIPT.runInContext(ctx, { timeout: timeoutMs });
   } catch (err) {
     const msg = (err as Error).message || '';
     if (msg.includes('timed out')) {
@@ -368,11 +373,15 @@ export function testRegex(
   }
 
   const executionMs = Math.round((performance.now() - start) * 100) / 100;
+  const cleanMatches = sandbox.result.matches.map((m) => ({
+    ...m,
+    namedGroups: sanitizeObject(m.namedGroups) as Record<string, string>,
+  }));
   return {
     pattern,
     flags: sanitizedFlags,
-    matches: sandbox.result.matches,
-    matchCount: sandbox.result.matches.length,
+    matches: cleanMatches,
+    matchCount: cleanMatches.length,
     truncated: sandbox.result.truncated,
     ...(sandbox.result.replaced !== undefined ? { replaced: sandbox.result.replaced } : {}),
     executionMs,

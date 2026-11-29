@@ -100,16 +100,17 @@ export async function executeProxyRequest(
 
     const cleanHeaders: Record<string, string> = {};
     for (const [k, v] of Object.entries(activeHeaders)) {
-      const lower = k.toLowerCase().trim();
+      const trimmedKey = k.trim();
+      const lower = trimmedKey.toLowerCase();
       if (!lower || STRIPPED_REQ_HEADERS.has(lower)) continue;
-      if (/[\r\n]/.test(k) || /[\r\n]/.test(String(v))) {
-        throw new Error(`Invalid CRLF characters in header "${k}"`);
+      if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(trimmedKey) || /[\r\n\0]/.test(String(v))) {
+        throw new Error(`Invalid CRLF or illegal characters in header "${k}"`);
       }
-      cleanHeaders[k.trim()] = String(v);
+      cleanHeaders[trimmedKey] = String(v);
     }
 
     if (!Object.keys(cleanHeaders).some((k) => k.toLowerCase() === 'user-agent')) {
-      cleanHeaders['User-Agent'] = 'DevAnvil/1.0 (Local-First Developer Studio)';
+      cleanHeaders['User-Agent'] = 'DevAnvil/2.1.0 (Local-First Developer Studio)';
     }
     if (!Object.keys(cleanHeaders).some((k) => k.toLowerCase() === 'accept-encoding')) {
       cleanHeaders['Accept-Encoding'] = 'gzip, deflate, br';
@@ -172,7 +173,10 @@ export async function executeProxyRequest(
             received += chunk.length;
           });
 
+          let finished = false;
           const finish = () => {
+            if (finished) return;
+            finished = true;
             const respHeaders: Record<string, string> = {};
             for (const [hk, hv] of Object.entries(res.headers)) {
               if (hv !== undefined) {
@@ -302,23 +306,27 @@ export async function executeSseStreamRequest(
   const target = await validateProxyTargetUrl(input.url, { allowPrivate: options.allowPrivate });
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(input.headers ?? {})) {
-    const lower = k.toLowerCase().trim();
+    const trimmedKey = k.trim();
+    const lower = trimmedKey.toLowerCase();
     if (!lower || STRIPPED_REQ_HEADERS.has(lower)) continue;
-    if (/[\r\n]/.test(k) || /[\r\n]/.test(String(v))) {
-      throw new Error(`Invalid CRLF characters in header "${k}"`);
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(trimmedKey) || /[\r\n\0]/.test(String(v))) {
+      throw new Error(`Invalid CRLF or illegal characters in header "${k}"`);
     }
-    headers[k.trim()] = String(v);
+    headers[trimmedKey] = String(v);
   }
   if (!Object.keys(headers).some((k) => k.toLowerCase() === 'accept')) {
     headers['Accept'] = 'text/event-stream';
   }
   if (!Object.keys(headers).some((k) => k.toLowerCase() === 'user-agent')) {
-    headers['User-Agent'] = 'DevAnvil/1.2 (Local SSE Studio)';
+    headers['User-Agent'] = 'DevAnvil/2.1.0 (Local SSE Studio)';
   }
 
   let bodyBuf: Buffer | undefined;
   if (input.body && method !== 'GET' && method !== 'HEAD') {
     bodyBuf = Buffer.from(input.body, 'utf8');
+    if (bodyBuf.byteLength > DEFAULT_MAX_BODY_BYTES) {
+      throw new Error(`SSE request body exceeds ${DEFAULT_MAX_BODY_BYTES} byte limit`);
+    }
     headers['Content-Length'] = String(bodyBuf.length);
   }
 

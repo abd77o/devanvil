@@ -80,8 +80,8 @@ function inspectX509Object(cert: crypto.X509Certificate): CertificateInspection 
     subject: cert.subject,
     issuer: cert.issuer,
     serialNumber: cert.serialNumber,
-    validFrom: new Date(validFromMs).toISOString(),
-    validTo: new Date(validToMs).toISOString(),
+    validFrom: Number.isFinite(validFromMs) ? new Date(validFromMs).toISOString() : cert.validFrom,
+    validTo: Number.isFinite(validToMs) ? new Date(validToMs).toISOString() : cert.validTo,
     daysRemaining,
     expired,
     expiringSoon,
@@ -123,6 +123,9 @@ export async function inspectRemoteTls(
   if (!trimmed) throw new Error('Target domain or HTTPS URL is required');
   const urlCandidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   const parsed = new URL(urlCandidate);
+  if (parsed.username || parsed.password) {
+    throw new Error('Embedded URL credentials are not permitted in TLS inspection target');
+  }
   const port = options.port ?? (parsed.port ? Number(parsed.port) : 443);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`Invalid TCP port "${port}"`);

@@ -19,11 +19,12 @@ export interface RecordedTrafficEntry {
 
 const MAX_RECORDED_ENTRIES = 100;
 const SENSITIVE_HEADER_NAMES = new Set(['authorization', 'cookie', 'set-cookie', 'x-api-key', 'proxy-authorization']);
+const SENSITIVE_HEADER_RE = /(?:auth|token|secret|api[-_]?key|password|session|cookie)/i;
 
 function redactHeaders(headers: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(headers)) {
-    out[k] = SENSITIVE_HEADER_NAMES.has(k.toLowerCase()) ? '[REDACTED]' : v;
+    out[k] = SENSITIVE_HEADER_NAMES.has(k.toLowerCase()) || SENSITIVE_HEADER_RE.test(k) ? '[REDACTED]' : v;
   }
   return out;
 }

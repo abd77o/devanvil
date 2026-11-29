@@ -1,3 +1,4 @@
+import { validateProxyTargetUrl } from '../core/security.js';
 import { executeProxyRequest } from './http-proxy.js';
 
 export interface LoadTestThresholds {
@@ -72,6 +73,9 @@ export async function executeLoadTest(
   const timeoutMs = Math.min(Math.max(Math.trunc(input.timeoutMs ?? 8000), 500), 20_000);
 
   const latencies: number[] = [];
+  // Pre-validate URL against SSRF guard once before spawning concurrent workers
+  await validateProxyTargetUrl(url, { allowPrivate: options.allowPrivate });
+
   const statusCodes: Record<string, number> = {};
   const sampleErrors: string[] = [];
   let totalBytes = 0;

@@ -378,9 +378,10 @@ function parseIgnoreFile(ignorePath: string): RegExp[] {
       const clean = trimmed.replace(/^\/+/, '').replace(/\/+$/, '');
       if (!clean) continue;
       const escaped = clean
+        .replace(/\*+/g, (stars) => (stars.length >= 2 ? '\0GLOBSTAR\0' : '\0STAR\0'))
         .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*\*/g, '.*')
-        .replace(/\*/g, '[^/]*');
+        .replace(/(?:\0GLOBSTAR\0\/?)+/g, '.*')
+        .replace(/\0STAR\0/g, '[^/]*');
       regexes.push(new RegExp(`(^|/)${escaped}($|/)`));
     }
     return regexes;
@@ -417,6 +418,9 @@ export function scanDirectory(
   let skippedFiles = 0;
 
   if (stat.isFile()) {
+    if (stat.size > maxFileBytes) {
+      throw new Error(`File exceeds max scan size (${maxFileBytes} bytes): ${targetDir}`);
+    }
     const content = fs.readFileSync(rootDir, 'utf8');
     const res = scanSecrets(content, { checkHighEntropy: options?.checkHighEntropy !== false });
     scannedFiles = 1;
@@ -634,16 +638,16 @@ export function scanGitStaged(
  */
 export function formatSecretsAsSarif(
   findings: DirectorySecretFinding[],
-  toolVersion = '1.2.0',
+  toolVersion = '2.1.0',
 ): Record<string, unknown> {
   const rulesMap = new Map<string, { id: string; name: string; severity: string }>();
   for (const r of SECRET_RULES) {
     rulesMap.set(r.id, { id: r.id, name: r.name, severity: r.severity });
   }
-  rulesMap.set('HIGH_ENTROPY_SECRET', {
-    id: 'HIGH_ENTROPY_SECRET',
-    name: 'High-Entropy Secret Assignment',
-    severity: 'high',
+  rulesMap.set('HIGH_ENTROPY_TOKEN', {
+    id: 'HIGH_ENTROPY_TOKEN',
+    name: 'High-Entropy Secret Candidate',
+    severity: 'medium',
   });
 
   const levelFor = (sev: string): 'error' | 'warning' | 'note' =>

@@ -89,7 +89,11 @@ export class WebhookStore {
 
     const heartbeat = setInterval(() => {
       if (!res.writableEnded) {
-        res.write(': heartbeat\n\n');
+        try {
+          res.write(': heartbeat\n\n');
+        } catch {
+          set?.delete(res);
+        }
       }
     }, 20_000);
     heartbeat.unref();
@@ -109,7 +113,11 @@ export class WebhookStore {
     const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const res of set) {
       if (!res.writableEnded) {
-        res.write(frame);
+        try {
+          res.write(frame);
+        } catch {
+          set.delete(res);
+        }
       }
     }
   }

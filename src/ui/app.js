@@ -1,8 +1,24 @@
 (function () {
   'use strict';
 
+  function safeStorageGet(key, fallback) {
+    try {
+      return localStorage.getItem(key) || fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function safeStorageSet(key, val) {
+    try {
+      localStorage.setItem(key, val);
+    } catch {
+      // Ignore storage errors in sandboxed iframes or strict privacy modes
+    }
+  }
+
   const tools = [];
-  let activeToolId = localStorage.getItem('devanvil.activeTool') || 'api-studio';
+  let activeToolId = safeStorageGet('devanvil.activeTool', 'api-studio');
   let activeCleanup = null;
 
   function h(tag, attrs = {}, ...children) {
@@ -109,7 +125,7 @@
     }
 
     activeToolId = found.id;
-    localStorage.setItem('devanvil.activeTool', activeToolId);
+    safeStorageSet('devanvil.activeTool', activeToolId);
     document.getElementById('toolTitle').textContent = found.name;
     document.getElementById('toolSubtitle').textContent = found.subtitle;
     document.getElementById('sidebar').classList.remove('open');
@@ -124,7 +140,7 @@
   // Theme switcher
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('devanvil.theme', theme);
+    safeStorageSet('devanvil.theme', theme);
     const btn = document.getElementById('themeToggleBtn');
     btn.textContent = theme === 'dark' ? '☀ Light' : '☾ Dark';
   }
@@ -199,7 +215,7 @@
   }
 
   function boot() {
-    applyTheme(localStorage.getItem('devanvil.theme') || 'dark');
+    applyTheme(safeStorageGet('devanvil.theme', 'dark'));
 
     document.getElementById('themeToggleBtn').addEventListener('click', () => {
       const cur = document.documentElement.getAttribute('data-theme') || 'dark';

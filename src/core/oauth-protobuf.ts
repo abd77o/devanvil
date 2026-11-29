@@ -1,5 +1,6 @@
 import * as crypto from 'node:crypto';
 import { decodeJwt } from './jwt.js';
+import { isDangerousKey, timingSafeEqualStr } from './security.js';
 
 type DecodedJwt = ReturnType<typeof decodeJwt>;
 
@@ -61,6 +62,9 @@ export function generatePkceBundle(options: PkceGenerateOptions = {}): PkceBundl
   let authorizationUrl: string | undefined;
   if (options.authorizationEndpoint && options.authorizationEndpoint.trim()) {
     const u = new URL(options.authorizationEndpoint.trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+      throw new Error('Authorization endpoint must use https:// or http://');
+    }
     u.searchParams.set('response_type', 'code');
     if (options.clientId) u.searchParams.set('client_id', options.clientId);
     if (options.redirectUri) u.searchParams.set('redirect_uri', options.redirectUri);
@@ -116,7 +120,7 @@ export function analyzeOAuthCallback(
 
   let stateMatches: boolean | undefined;
   if (expected.state) {
-    stateMatches = state === expected.state;
+    stateMatches = typeof state === 'string' && timingSafeEqualStr(state, expected.state);
     securityFindings.push({
       severity: stateMatches ? 'pass' : 'fail',
       message: stateMatches
@@ -331,13 +335,14 @@ function decodeBufferInternal(
   while (pos < buf.length) {
     const tagRes = readVarint(buf, pos);
     pos = tagRes.nextOffset;
-    const tag = Number(tagRes.value);
-    const fieldNumber = tag >>> 3;
-    const wireType = tag & 0x07;
+    const fieldBig = tagRes.value >> 3n;
+    const wireType = Number(tagRes.value & 7n);
     const wireTypeName = WIRE_TYPE_NAMES[wireType];
-    if (!wireTypeName || fieldNumber <= 0) {
-      throw new Error(`Invalid Protobuf tag (field=${fieldNumber}, wireType=${wireType}) at offset ${pos}`);
+    // Official Protobuf field numbers are 1..536,870,911 (2^29 - 1)
+    if (!wireTypeName || fieldBig <= 0n || fieldBig > 536_870_911n) {
+      throw new Error(`Invalid Protobuf tag (field=${fieldBig.toString()}, wireType=${wireType}) at offset ${pos}`);
     }
+    const fieldNumber = Number(fieldBig);
 
     const def = msgDef?.fields.get(fieldNumber);
     const entry: DecodedProtoField = {
@@ -432,17 +437,18 @@ function decodeBufferInternal(
 }
 
 function buildMappedObject(fields: DecodedProtoField[]): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = Object.create(null);
   for (const f of fields) {
-    const key = f.fieldName ?? `field_${f.fieldNumber}`;
-    if (key in out) {
+    const rawKey = f.fieldName ?? `field_${f.fieldNumber}`;
+    const key = isDangerousKey(rawKey) ? `field_${f.fieldNumber}` : rawKey;
+    if (Object.prototype.hasOwnProperty.call(out, key)) {
       const prev = out[key];
       out[key] = Array.isArray(prev) ? [...prev, f.value] : [prev, f.value];
     } else {
       out[key] = f.value;
     }
   }
-  return out;
+  return Object.assign({}, out);
 }
 
 /**

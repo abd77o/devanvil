@@ -398,10 +398,38 @@ export async function handleNetworkRoutes(
     return true;
   }
   if (pathname.startsWith('/api/mocks/')) {
-    const id = pathname.slice('/api/mocks/'.length);
+    let id: string;
+    try {
+      id = decodeURIComponent(pathname.slice('/api/mocks/'.length));
+    } catch {
+      sendJson(res, 400, { error: 'Malformed mock route id' }, denyIframe);
+      return true;
+    }
     if (method === 'PATCH' || method === 'PUT') {
       const body = await readJsonBody(req);
-      const updated = mockStore.update(id, body as Partial<MockRouteInput>);
+      const patch: Partial<MockRouteInput> = {};
+      if (body.method !== undefined) patch.method = asString(body.method);
+      if (body.path !== undefined) patch.path = asString(body.path);
+      if (body.status !== undefined) {
+        const s = asOptionalNumber(body.status);
+        if (s === undefined) {
+          sendJson(res, 400, { error: 'Mock "status" must be a finite HTTP status code (100-599)' }, denyIframe);
+          return true;
+        }
+        patch.status = s;
+      }
+      if (body.delayMs !== undefined) {
+        const d = asOptionalNumber(body.delayMs);
+        if (d === undefined) {
+          sendJson(res, 400, { error: 'Mock "delayMs" must be a finite number (0-5000)' }, denyIframe);
+          return true;
+        }
+        patch.delayMs = d;
+      }
+      if (body.headers !== undefined) patch.headers = asStringMap(body.headers);
+      if (body.body !== undefined) patch.body = asString(body.body);
+      if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
+      const updated = mockStore.update(id, patch);
       workspaceStore.syncMocksAndPersist(mockStore.list());
       sendJson(res, 200, updated, denyIframe);
       return true;
@@ -435,7 +463,14 @@ export async function handleNetworkRoutes(
   }
   const webhookEventsMatch = /^\/api\/webhooks\/([^/]+)$/.exec(pathname);
   if (webhookEventsMatch) {
-    const channel = assertSafeChannelName(decodeURIComponent(webhookEventsMatch[1]!));
+    let rawCh: string;
+    try {
+      rawCh = decodeURIComponent(webhookEventsMatch[1]!);
+    } catch {
+      sendJson(res, 400, { error: 'Malformed webhook channel name' }, denyIframe);
+      return true;
+    }
+    const channel = assertSafeChannelName(rawCh);
     if (method === 'GET') {
       sendJson(res, 200, { channel, events: webhookStore.list(channel) }, denyIframe);
       return true;
@@ -448,7 +483,14 @@ export async function handleNetworkRoutes(
   }
   const webhookStreamMatch = /^\/api\/webhooks\/([^/]+)\/stream$/.exec(pathname);
   if (method === 'GET' && webhookStreamMatch) {
-    const channel = assertSafeChannelName(decodeURIComponent(webhookStreamMatch[1]!));
+    let rawCh: string;
+    try {
+      rawCh = decodeURIComponent(webhookStreamMatch[1]!);
+    } catch {
+      sendJson(res, 400, { error: 'Malformed webhook channel name' }, denyIframe);
+      return true;
+    }
+    const channel = assertSafeChannelName(rawCh);
     applySecurityHeaders(res, denyIframe);
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',

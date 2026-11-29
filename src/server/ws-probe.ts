@@ -114,6 +114,9 @@ export async function executeWebSocketProbe(
   if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
     throw new Error(`Unsupported WebSocket protocol "${parsed.protocol}". Use ws:// or wss://`);
   }
+  if (parsed.username || parsed.password) {
+    throw new Error('Embedded URL credentials are not permitted in WebSocket URL; use headers instead');
+  }
 
   const isTls = parsed.protocol === 'wss:';
   const port = parsed.port ? Number(parsed.port) : isTls ? 443 : 80;
@@ -205,8 +208,13 @@ export async function executeWebSocketProbe(
     if (isTls) socket.once('secureConnect', onConnected);
     else socket.once('connect', onConnected);
 
+    const MAX_WS_BUFFER_BYTES = 2 * 1024 * 1024;
     socket.on('data', (chunk: Buffer) => {
       if (settled) return;
+      if (rawBuf.length + chunk.length > MAX_WS_BUFFER_BYTES) {
+        fail(new Error('WebSocket receive buffer exceeded 2 MB safety limit'));
+        return;
+      }
       rawBuf = Buffer.concat([rawBuf, chunk]);
 
       if (!upgraded) {

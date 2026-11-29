@@ -1,3 +1,5 @@
+import { isDangerousKey } from './security.js';
+
 export interface ParsedHttpRequest {
   method: string;
   url: string;
@@ -66,7 +68,10 @@ export function parseCurlCommand(curlCmd: string): ParsedHttpRequest {
       const hdr = args[++i] ?? '';
       const idx = hdr.indexOf(':');
       if (idx > 0) {
-        headers[hdr.slice(0, idx).trim()] = hdr.slice(idx + 1).trim();
+        const key = hdr.slice(0, idx).trim();
+        if (key && !isDangerousKey(key)) {
+          headers[key] = hdr.slice(idx + 1).trim();
+        }
       }
     } else if (arg === '-d' || arg === '--data' || arg === '--data-raw' || arg === '--data-binary') {
       bodyParts.push(args[++i] ?? '');

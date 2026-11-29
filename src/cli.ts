@@ -313,7 +313,10 @@ async function main(): Promise<void> {
       { allowPrivate: Boolean(flags['allow-private'] || flags['allow-private-proxy']) },
     );
     console.log(JSON.stringify(report, null, 2));
-    if (report.failedRequests > 0 || !report.thresholdsPassed) process.exitCode = 1;
+    // If --max-error-rate threshold is explicitly provided, honor thresholdsPassed; otherwise fail on any failed request
+    if (!report.thresholdsPassed || (maxErrorRatePct === undefined && report.failedRequests > 0)) {
+      process.exitCode = 1;
+    }
     return;
   }
 
@@ -414,6 +417,9 @@ async function main(): Promise<void> {
     const parsed = parseOpenApiSpec(raw);
     if (flags.serve) {
       const port = Number(flags.port ?? flags.p ?? 4321);
+      if (!Number.isInteger(port) || port < 0 || port > 65535) {
+        throw new Error(`Invalid port: ${port}`);
+      }
       const host = String(flags.host ?? flags.H ?? '127.0.0.1');
       const app = createDevAnvilServer({ host, port });
       const routes = openApiToMockRoutes(parsed);

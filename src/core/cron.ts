@@ -31,7 +31,8 @@ function parseCronField(
   const replaceNames = (tok: string): string => {
     if (!names) return tok;
     return tok.replace(/[A-Za-z]{3}/g, (m) => {
-      const val = names[m.toUpperCase()];
+      const up = m.toUpperCase();
+      const val = Object.prototype.hasOwnProperty.call(names, up) ? names[up] : undefined;
       if (val === undefined) throw new Error(`Unknown cron token "${m}"`);
       return String(val);
     });
@@ -94,7 +95,8 @@ export interface ParsedCron {
 
 export function parseCron(expression: string): ParsedCron {
   const trimmed = expression.trim();
-  const expanded = CRON_MACROS[trimmed.toLowerCase()] ?? trimmed;
+  const lower = trimmed.toLowerCase();
+  const expanded = Object.prototype.hasOwnProperty.call(CRON_MACROS, lower) ? CRON_MACROS[lower]! : trimmed;
   const fields = expanded.split(/\s+/);
   if (fields.length !== 5 && fields.length !== 6) {
     throw new Error(`Cron expression must have 5 fields (min hour dom month dow) or 6 fields (sec ...), got ${fields.length}`);
@@ -175,7 +177,8 @@ export function getNextCronRuns(
   fromDate: Date = new Date(),
 ): CronScheduleResult {
   const parsed = parseCron(expression);
-  const maxCount = Math.min(Math.max(Math.floor(count), 1), 50);
+  const safeCount = Number.isFinite(count) ? Math.floor(count) : 10;
+  const maxCount = Math.min(Math.max(safeCount, 1), 50);
   const runs: string[] = [];
 
   const sortedHours = Array.from(parsed.hours).sort((a, b) => a - b);

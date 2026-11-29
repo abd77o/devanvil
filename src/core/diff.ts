@@ -159,9 +159,9 @@ function compareJsonValues(a: unknown, b: unknown, path: string, changes: Semant
     const allKeys = Array.from(new Set([...Object.keys(objA), ...Object.keys(objB)])).sort();
     for (const key of allKeys) {
       const propPath = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`;
-      if (!(key in objA)) {
+      if (!Object.prototype.hasOwnProperty.call(objA, key)) {
         changes.push({ path: propPath, kind: 'added', after: objB[key] });
-      } else if (!(key in objB)) {
+      } else if (!Object.prototype.hasOwnProperty.call(objB, key)) {
         changes.push({ path: propPath, kind: 'removed', before: objA[key] });
       } else {
         compareJsonValues(objA[key], objB[key], propPath, changes);

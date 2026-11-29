@@ -42,14 +42,51 @@ function safeDecodeSegment(seg: string): string {
   }
 }
 
+const VALID_HTTP_HEADER_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const BLOCKED_MOCK_HEADERS = new Set([
+  'content-security-policy',
+  'content-security-policy-report-only',
+  'x-frame-options',
+  'x-content-type-options',
+  'strict-transport-security',
+  'referrer-policy',
+  'permissions-policy',
+  'cross-origin-opener-policy',
+  'cross-origin-embedder-policy',
+  'set-cookie',
+  'transfer-encoding',
+  'content-length',
+  'connection',
+  'keep-alive',
+  'upgrade',
+  'te',
+  'trailer',
+  'host',
+]);
+
 function sanitizeHeadersMap(headers: Record<string, string> | undefined): Record<string, string> {
   const clean: Record<string, string> = {};
   for (const [k, v] of Object.entries(headers ?? {})) {
-    if (k.trim() && !/[\r\n]/.test(k) && !/[\r\n]/.test(String(v))) {
-      clean[k.trim()] = String(v);
-    }
+    const key = k.trim();
+    if (!key || !VALID_HTTP_HEADER_TOKEN.test(key)) continue;
+    if (BLOCKED_MOCK_HEADERS.has(key.toLowerCase())) continue;
+    const val = String(v);
+    if (/[\r\n\0]/.test(val)) continue;
+    clean[key] = val;
   }
   return clean;
+}
+
+function sanitizeStatus(raw: unknown, fallback: number): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n)) throw new Error('Mock status must be a valid HTTP status code (100-599)');
+  return Math.min(Math.max(Math.floor(n), 100), 599);
+}
+
+function sanitizeDelay(raw: unknown, fallback: number): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(Math.max(Math.floor(n), 0), 5000);
 }
 
 function matchRoutePath(pattern: string, actualPath: string): Record<string, string> | null {
@@ -122,8 +159,8 @@ export class MockStore {
       throw new Error(`Invalid HTTP method "${method}"`);
     }
     const path = normalizeMockPath(input.path);
-    const status = Math.min(Math.max(Math.floor(input.status ?? 200), 100), 599);
-    const delayMs = Math.min(Math.max(Math.floor(input.delayMs ?? 0), 0), 5000);
+    const status = input.status !== undefined ? sanitizeStatus(input.status, 200) : 200;
+    const delayMs = input.delayMs !== undefined ? sanitizeDelay(input.delayMs, 0) : 0;
     const headers = sanitizeHeadersMap(input.headers ?? { 'Content-Type': 'application/json' });
 
     const route: MockRoute = {
@@ -132,7 +169,7 @@ export class MockStore {
       path,
       status,
       headers,
-      body: input.body ?? '',
+      body: typeof input.body === 'string' ? input.body : String(input.body ?? ''),
       delayMs,
       enabled: input.enabled !== false,
       hits: 0,
@@ -146,16 +183,19 @@ export class MockStore {
     const idx = this.routes.findIndex((r) => r.id === id);
     if (idx === -1) throw new Error('Mock route not found');
     const current = this.routes[idx]!;
-    const method = patch.method !== undefined ? patch.method.toUpperCase().trim() : current.method;
+    const method =
+      patch.method !== undefined
+        ? (typeof patch.method === 'string' ? patch.method.toUpperCase().trim() : '')
+        : current.method;
     if (!VALID_MOCK_METHODS.has(method)) throw new Error(`Invalid HTTP method "${method}"`);
 
     const updated: MockRoute = {
       ...current,
       method,
-      path: patch.path !== undefined ? normalizeMockPath(patch.path) : current.path,
-      status: patch.status !== undefined ? Math.min(Math.max(Math.floor(patch.status), 100), 599) : current.status,
-      delayMs: patch.delayMs !== undefined ? Math.min(Math.max(Math.floor(patch.delayMs), 0), 5000) : current.delayMs,
-      body: patch.body !== undefined ? patch.body : current.body,
+      path: patch.path !== undefined ? normalizeMockPath(String(patch.path)) : current.path,
+      status: patch.status !== undefined ? sanitizeStatus(patch.status, current.status) : current.status,
+      delayMs: patch.delayMs !== undefined ? sanitizeDelay(patch.delayMs, current.delayMs) : current.delayMs,
+      body: patch.body !== undefined ? String(patch.body) : current.body,
       enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled,
       headers: patch.headers !== undefined ? sanitizeHeadersMap(patch.headers) : current.headers,
     };
@@ -227,11 +267,11 @@ export class MockStore {
       if (token === 'path') return ctx.path;
       if (token.startsWith('param.')) {
         const key = token.slice(6);
-        return ctx.params[key] ?? '';
+        return Object.prototype.hasOwnProperty.call(ctx.params, key) ? (ctx.params[key] ?? '') : '';
       }
       if (token.startsWith('query.')) {
         const key = token.slice(6);
-        return ctx.query[key] ?? '';
+        return Object.prototype.hasOwnProperty.call(ctx.query, key) ? (ctx.query[key] ?? '') : '';
       }
       return match;
     });

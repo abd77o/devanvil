@@ -149,7 +149,15 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = (req.method ?? 'GET').toUpperCase();
     const rawUrl = req.url ?? '/';
-    const urlObj = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
+    // Parse against a constant local origin and normalize leading slashes to prevent protocol-relative or malformed Host errors
+    const normalizedRawUrl = rawUrl.startsWith('//') ? `/${rawUrl.replace(/^\/+/, '')}` : rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`;
+    let urlObj: URL;
+    try {
+      urlObj = new URL(normalizedRawUrl, 'http://localhost');
+    } catch {
+      sendJson(res, 400, { error: 'Malformed request URL' }, denyIframe);
+      return;
+    }
     const pathname = urlObj.pathname;
 
     // 1. Live Mock API Server: /mock/*
@@ -178,11 +186,13 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       if (matched.route.delayMs > 0) {
         await new Promise((r) => setTimeout(r, matched.route.delayMs));
       }
+      // Set custom mock headers first, then re-apply security headers so mock routes can never weaken CSP/XFO/nosniff
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      for (const [hk, hv] of Object.entries(matched.route.headers)) {
+        res.setHeader(hk, hv);
+      }
       applySecurityHeaders(res, denyIframe);
-      res.writeHead(matched.route.status, {
-        'Content-Type': 'application/json; charset=utf-8',
-        ...matched.route.headers,
-      });
+      res.writeHead(matched.route.status);
       res.end(matched.renderedBody);
       return;
     }

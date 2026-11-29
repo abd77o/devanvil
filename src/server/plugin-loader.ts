@@ -116,6 +116,11 @@ export class PluginLoader {
     if (lstat.isSymbolicLink() || !lstat.isFile()) {
       throw new Error('Plugin entry must be a regular non-symlink file');
     }
+    const realRoot = fs.realpathSync(this.pluginsDir);
+    const realCode = fs.realpathSync(codePath);
+    if (!realCode.startsWith(`${realRoot}${path.sep}`)) {
+      throw new Error('Blocked symlinked plugin directory escape');
+    }
     if (lstat.size > MAX_PLUGIN_CODE_BYTES) {
       throw new Error(`Plugin code exceeds ${MAX_PLUGIN_CODE_BYTES} byte safety limit`);
     }
@@ -138,6 +143,8 @@ export class PluginLoader {
       const manifestPath = path.join(dirPath, 'plugin.json');
       if (!fs.existsSync(manifestPath)) continue;
       try {
+        const mStat = fs.lstatSync(manifestPath);
+        if (mStat.isSymbolicLink() || !mStat.isFile() || mStat.size > 32_768) continue;
         const raw = safeJsonParse<Record<string, unknown>>(fs.readFileSync(manifestPath, 'utf8'));
         const id = typeof raw.id === 'string' ? raw.id.trim() : '';
         if (!VALID_PLUGIN_ID.test(id)) continue;
@@ -223,9 +230,11 @@ export class PluginLoader {
     };
   }
 
+  private activeWorkers = 0;
+
   /**
    * Asynchronous hardened Worker Thread + VM sandbox execution (used by HTTP Server).
-   * Guarantees non-blocking event loop, empty worker env, capped V8 heap, and hard terminate on timeout.
+   * Guarantees non-blocking event loop, empty worker env, capped V8 heap, concurrency cap, and hard terminate on timeout.
    */
   public async runPluginAsync(
     pluginId: string,
@@ -233,14 +242,21 @@ export class PluginLoader {
     options: Record<string, unknown> = {},
     timeoutMs: number = PLUGIN_TIMEOUT_MS,
   ): Promise<PluginRunResult> {
+    if (this.activeWorkers >= 4) {
+      throw new Error('Too many concurrent plugin executions (max 4); please retry shortly');
+    }
     const { plugin, codePath } = this.resolveSafePlugin(pluginId);
     const code = fs.readFileSync(codePath, 'utf8');
     const cappedTimeout = Math.min(Math.max(Math.trunc(timeoutMs), 50), 2000);
     const wrapped = buildSandboxedScript(code, JSON.stringify(String(input)), JSON.stringify(options ?? {}));
     const t0 = performance.now();
+    this.activeWorkers++;
 
     return new Promise<PluginRunResult>((resolve, reject) => {
       let settled = false;
+      const release = () => {
+        this.activeWorkers = Math.max(0, this.activeWorkers - 1);
+      };
       const worker = new Worker(WORKER_RUNNER_CODE, {
         eval: true,
         env: {},
@@ -259,6 +275,7 @@ export class PluginLoader {
       const killTimer = setTimeout(() => {
         if (settled) return;
         settled = true;
+        release();
         void worker.terminate();
         reject(new Error(`Plugin "${plugin.id}" timed out after ${cappedTimeout}ms and was terminated`));
       }, cappedTimeout + WORKER_KILL_BUFFER_MS);
@@ -268,6 +285,7 @@ export class PluginLoader {
         if (settled) return;
         settled = true;
         clearTimeout(killTimer);
+        release();
         void worker.terminate();
         if (!msg.ok) {
           reject(new Error(msg.error || 'Plugin execution failed'));
@@ -285,6 +303,7 @@ export class PluginLoader {
         if (settled) return;
         settled = true;
         clearTimeout(killTimer);
+        release();
         void worker.terminate();
         reject(err);
       });
@@ -293,6 +312,7 @@ export class PluginLoader {
         if (settled) return;
         settled = true;
         clearTimeout(killTimer);
+        release();
         reject(new Error(`Plugin worker exited unexpectedly (code ${exitCode})`));
       });
     });

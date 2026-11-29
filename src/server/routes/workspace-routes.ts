@@ -202,7 +202,13 @@ export async function handleWorkspaceAndPluginRoutes(
     return true;
   }
   if (method === 'DELETE' && pathname.startsWith('/api/workspace/environments/')) {
-    const id = pathname.slice('/api/workspace/environments/'.length);
+    let id: string;
+    try {
+      id = decodeURIComponent(pathname.slice('/api/workspace/environments/'.length));
+    } catch {
+      sendJson(res, 400, { error: 'Malformed environment id' }, denyIframe);
+      return true;
+    }
     const deleted = workspaceStore.deleteEnvironment(id);
     sendJson(res, deleted ? 200 : 404, { deleted }, denyIframe);
     return true;
@@ -211,8 +217,15 @@ export async function handleWorkspaceAndPluginRoutes(
   // Update or delete a single request inside a collection (Assertions & Request Chaining editor!)
   const reqItemMatch = /^\/api\/workspace\/collections\/([^/]+)\/requests\/([^/]+)$/.exec(pathname);
   if (reqItemMatch) {
-    const colId = decodeURIComponent(reqItemMatch[1]!);
-    const reqId = decodeURIComponent(reqItemMatch[2]!);
+    let colId: string;
+    let reqId: string;
+    try {
+      colId = decodeURIComponent(reqItemMatch[1]!);
+      reqId = decodeURIComponent(reqItemMatch[2]!);
+    } catch {
+      sendJson(res, 400, { error: 'Malformed collection or request id' }, denyIframe);
+      return true;
+    }
     if (method === 'PUT' || method === 'PATCH') {
       const body = await readJsonBody(req);
       const updated = workspaceStore.updateRequestInCollection(colId, reqId, {
@@ -269,7 +282,13 @@ export async function handleWorkspaceAndPluginRoutes(
     return true;
   }
   if (method === 'DELETE' && pathname.startsWith('/api/workspace/collections/')) {
-    const id = pathname.slice('/api/workspace/collections/'.length);
+    let id: string;
+    try {
+      id = decodeURIComponent(pathname.slice('/api/workspace/collections/'.length));
+    } catch {
+      sendJson(res, 400, { error: 'Malformed collection id' }, denyIframe);
+      return true;
+    }
     const deleted = workspaceStore.deleteCollection(id);
     sendJson(res, deleted ? 200 : 404, { deleted }, denyIframe);
     return true;

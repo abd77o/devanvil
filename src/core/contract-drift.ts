@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { parseYaml } from './converters.js';
 import { parseOpenApiSpec, type OpenApiEndpoint } from './openapi.js';
 import { safeJsonParse } from './security.js';
@@ -108,7 +109,9 @@ function isValidFormat(format: string, value: string): boolean {
     case 'url':
       return /^https?:\/\/\S+$/i.test(value);
     case 'ipv4':
-      return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(value);
+      return isIP(value) === 4;
+    case 'ipv6':
+      return isIP(value) === 6;
     default:
       return true;
   }
@@ -122,7 +125,7 @@ function resolveRefSchema(
   if (!schema || depth > 10) return schema;
   if (typeof schema.$ref === 'string') {
     const refName = schema.$ref.split('/').pop() ?? '';
-    const target = components[refName];
+    const target = Object.prototype.hasOwnProperty.call(components, refName) ? components[refName] : undefined;
     if (target) return resolveRefSchema(target, components, depth + 1);
   }
   if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
@@ -159,7 +162,14 @@ function extractRawResponseSchema(
   const responses = (op.responses as Record<string, Record<string, unknown>> | undefined) ?? {};
 
   const statusKey = String(status);
-  const statusObj = responses[statusKey] ?? responses[`${Math.floor(status / 100)}XX`] ?? responses.default;
+  const wildcardKey = `${Math.floor(status / 100)}XX`;
+  const statusObj = Object.prototype.hasOwnProperty.call(responses, statusKey)
+    ? responses[statusKey]
+    : Object.prototype.hasOwnProperty.call(responses, wildcardKey)
+      ? responses[wildcardKey]
+      : Object.prototype.hasOwnProperty.call(responses, 'default')
+        ? responses.default
+        : undefined;
   if (!statusObj) {
     return { hasStatusDoc: false, components: schemasMap };
   }
@@ -250,7 +260,7 @@ function validateValueAgainstSchema(
     const obj = value as Record<string, unknown>;
     const requiredFields = Array.isArray(schema.required) ? schema.required : [];
     for (const reqKey of requiredFields) {
-      if (!(reqKey in obj)) {
+      if (!Object.prototype.hasOwnProperty.call(obj, reqKey)) {
         issues.push({
           severity: 'breaking',
           code: 'MISSING_REQUIRED_FIELD',
@@ -264,7 +274,7 @@ function validateValueAgainstSchema(
 
     const props = schema.properties ?? {};
     for (const [k, v] of Object.entries(obj)) {
-      const propSchema = props[k];
+      const propSchema = Object.prototype.hasOwnProperty.call(props, k) ? props[k] : undefined;
       if (!propSchema) {
         if (Object.keys(props).length > 0) {
           issues.push({

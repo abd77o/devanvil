@@ -139,20 +139,22 @@ export function parseYaml(input: string): unknown {
 
   let idx = 0;
 
-  function parseBlock(minIndent: number): unknown {
+  function parseBlock(minIndent: number, depth = 0): unknown {
+    if (depth > 64) throw new Error('YAML nesting depth limit exceeded (max 64)');
     if (idx >= lines.length) return null;
     const first = lines[idx]!;
     if (first.text.startsWith('- ') || first.text === '-') {
-      return parseSequence(first.indent);
+      return parseSequence(first.indent, depth + 1);
     }
     if (findUnquotedChar(first.text, ':') !== -1) {
-      return parseMapping(first.indent);
+      return parseMapping(first.indent, depth + 1);
     }
     idx++;
     return parseYamlScalar(first.text);
   }
 
-  function parseSequence(seqIndent: number): unknown[] {
+  function parseSequence(seqIndent: number, depth = 0): unknown[] {
+    if (depth > 64) throw new Error('YAML nesting depth limit exceeded (max 64)');
     const arr: unknown[] = [];
     while (idx < lines.length) {
       const line = lines[idx]!;
@@ -163,7 +165,7 @@ export function parseYaml(input: string): unknown {
       idx++;
       if (!rest) {
         if (idx < lines.length && lines[idx]!.indent > seqIndent) {
-          arr.push(parseBlock(lines[idx]!.indent));
+          arr.push(parseBlock(lines[idx]!.indent, depth + 1));
         } else {
           arr.push(null);
         }
@@ -179,7 +181,7 @@ export function parseYaml(input: string): unknown {
           if (vRaw) {
             firstVal = parseYamlScalar(vRaw);
           } else if (idx < lines.length && lines[idx]!.indent > itemIndent) {
-            firstVal = parseBlock(lines[idx]!.indent);
+            firstVal = parseBlock(lines[idx]!.indent, depth + 1);
           } else {
             firstVal = null;
           }
@@ -199,7 +201,7 @@ export function parseYaml(input: string): unknown {
             } else if (subVal) {
               parsedSubVal = parseYamlScalar(subVal);
             } else if (idx < lines.length && lines[idx]!.indent > sub.indent) {
-              parsedSubVal = parseBlock(lines[idx]!.indent);
+              parsedSubVal = parseBlock(lines[idx]!.indent, depth + 1);
             } else {
               parsedSubVal = null;
             }
@@ -223,7 +225,8 @@ export function parseYaml(input: string): unknown {
     return chunks.join(folded ? ' ' : '\n');
   }
 
-  function parseMapping(mapIndent: number): Record<string, unknown> {
+  function parseMapping(mapIndent: number, depth = 0): Record<string, unknown> {
+    if (depth > 64) throw new Error('YAML nesting depth limit exceeded (max 64)');
     const obj: Record<string, unknown> = Object.create(null);
     while (idx < lines.length) {
       const line = lines[idx]!;
@@ -243,9 +246,9 @@ export function parseYaml(input: string): unknown {
       } else if (valRaw !== '') {
         parsedVal = parseYamlScalar(valRaw);
       } else if (idx < lines.length && lines[idx]!.indent > mapIndent) {
-        parsedVal = parseBlock(lines[idx]!.indent);
+        parsedVal = parseBlock(lines[idx]!.indent, depth + 1);
       } else if (idx < lines.length && lines[idx]!.indent === mapIndent && lines[idx]!.text.startsWith('-')) {
-        parsedVal = parseSequence(mapIndent);
+        parsedVal = parseSequence(mapIndent, depth + 1);
       } else {
         parsedVal = null;
       }
@@ -315,7 +318,8 @@ export function stringifyYaml(value: unknown, indent = 0): string {
 // TOML Parser & Serializer
 // ─────────────────────────────────────────────────────────────────────────────
 
-function parseTomlValue(raw: string): unknown {
+function parseTomlValue(raw: string, depth = 0): unknown {
+  if (depth > 32) throw new Error('TOML inline nesting depth limit exceeded (max 32)');
   const s = raw.trim();
   if (s === 'true') return true;
   if (s === 'false') return false;
@@ -326,7 +330,7 @@ function parseTomlValue(raw: string): unknown {
   if (s.startsWith('[') && s.endsWith(']')) {
     const inner = s.slice(1, -1).trim();
     if (!inner) return [];
-    return splitTopLevel(inner, ',').map((part) => parseTomlValue(part));
+    return splitTopLevel(inner, ',').map((part) => parseTomlValue(part, depth + 1));
   }
   if (s.startsWith('{') && s.endsWith('}')) {
     const inner = s.slice(1, -1).trim();
@@ -337,7 +341,7 @@ function parseTomlValue(raw: string): unknown {
       if (eq > 0) {
         const k = stripQuotes(pair.slice(0, eq).trim());
         if (!isDangerousKey(k)) {
-          obj[k] = parseTomlValue(pair.slice(eq + 1));
+          obj[k] = parseTomlValue(pair.slice(eq + 1), depth + 1);
         }
       }
     }
@@ -843,16 +847,16 @@ export function queryJsonPath(data: unknown, expression: string): unknown[] {
   return results;
 }
 
-function collectRecursive(node: unknown, key: string, acc: unknown[]): void {
-  if (!node || typeof node !== 'object' || isDangerousKey(key)) return;
+function collectRecursive(node: unknown, key: string, acc: unknown[], depth = 0): void {
+  if (depth > 32 || !node || typeof node !== 'object' || isDangerousKey(key)) return;
   if (Array.isArray(node)) {
-    for (const el of node) collectRecursive(el, key, acc);
+    for (const el of node) collectRecursive(el, key, acc, depth + 1);
     return;
   }
   const obj = node as Record<string, unknown>;
   if (Object.prototype.hasOwnProperty.call(obj, key)) acc.push(obj[key]);
   for (const val of Object.values(obj)) {
-    collectRecursive(val, key, acc);
+    collectRecursive(val, key, acc, depth + 1);
   }
 }
 

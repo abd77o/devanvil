@@ -293,14 +293,19 @@ export function executeMcpTool(name: string, rawArgs: Record<string, unknown> | 
         reqString(args, 'text'),
       );
 
-    case 'devanvil_convert_data':
+    case 'devanvil_convert_data': {
+      const rawTo = reqString(args, 'to');
+      const isMinified = rawTo === 'json-minified';
+      const normalizedTo = (isMinified ? 'json' : rawTo === 'json-schema' ? 'jsonschema' : rawTo) as DataFormat;
       return {
         output: convertData(
           reqString(args, 'input'),
           reqString(args, 'from') as 'json' | 'yaml' | 'toml' | 'csv' | 'query',
-          reqString(args, 'to') as DataFormat,
+          normalizedTo,
+          isMinified ? { minify: true } : undefined,
         ),
       };
+    }
 
     case 'devanvil_semantic_diff': {
       const left = reqString(args, 'left');
@@ -489,7 +494,7 @@ export function startMcpStdioServer(): void {
 
     let parsed: JsonRpcRequest;
     try {
-      parsed = safeJsonParse<JsonRpcRequest>(line);
+      parsed = safeJsonParse<JsonRpcRequest>(line, 4 * 1024 * 1024);
     } catch {
       const resp: JsonRpcResponse = {
         jsonrpc: '2.0',

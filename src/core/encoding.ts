@@ -124,7 +124,7 @@ export function decodeText(
           const code = parseInt(entity.slice(1), 10);
           return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : match;
         }
-        return HTML_NAMED_DECODE[entity] ?? match;
+        return Object.prototype.hasOwnProperty.call(HTML_NAMED_DECODE, entity) ? HTML_NAMED_DECODE[entity]! : match;
       });
     case 'unicode':
       return input.replace(/\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})/g, (match, braced: string, fixed: string) => {

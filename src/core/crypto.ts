@@ -120,7 +120,16 @@ export function deriveKey(
 ): { kdf: string; saltHex: string; derivedHex: string; derivedBase64: string } {
   const kdf = options.kdf ?? 'scrypt';
   const keyLength = Math.min(Math.max(options.keyLength ?? 32, 16), 64);
-  const salt = options.saltHex ? Buffer.from(options.saltHex, 'hex') : randomBytes(16);
+  let salt: Buffer;
+  if (options.saltHex !== undefined && options.saltHex !== '') {
+    const cleanSalt = options.saltHex.trim();
+    if (!/^[0-9a-fA-F]+$/.test(cleanSalt) || cleanSalt.length % 2 !== 0 || cleanSalt.length < 16) {
+      throw new Error('saltHex must be a valid even-length hexadecimal string of at least 8 bytes (16 hex chars)');
+    }
+    salt = Buffer.from(cleanSalt, 'hex');
+  } else {
+    salt = randomBytes(16);
+  }
   let derived: Buffer;
   if (kdf === 'pbkdf2') {
     const iterations = Math.min(Math.max(options.iterations ?? 210_000, 10_000), 1_000_000);

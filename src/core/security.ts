@@ -96,8 +96,10 @@ function isPrivateIpv4Int(ipInt: number): boolean {
   if (a === 172 && b >= 16 && b <= 31) return true;
   // 192.0.0.0/24 (IETF protocol assignments)
   if (a === 192 && b === 0 && ((ipInt >>> 8) & 0xff) === 0) return true;
-  // 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 (TEST-NET)
+  // 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 (TEST-NET-1/2/3)
   if (a === 192 && b === 0 && ((ipInt >>> 8) & 0xff) === 2) return true;
+  if (a === 198 && b === 51 && ((ipInt >>> 8) & 0xff) === 100) return true;
+  if (a === 203 && b === 0 && ((ipInt >>> 8) & 0xff) === 113) return true;
   // 192.168.0.0/16 (RFC1918)
   if (a === 192 && b === 168) return true;
   // 198.18.0.0/15 (Benchmarking)
@@ -162,11 +164,21 @@ export function isPrivateIp(rawIp: string): boolean {
       const mappedV4 = (((g6 & 0xffff) << 16) | (g7 & 0xffff)) >>> 0;
       return isPrivateIpv4Int(mappedV4);
     }
-    // 64:ff9b::/96 (NAT64 well-known prefix embedding IPv4)
+    // 64:ff9b::/96 (NAT64 well-known) & 64:ff9b:1::/48 (RFC 8215 NAT64 local-use)
     if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
       const mappedV4 = (((g6 & 0xffff) << 16) | (g7 & 0xffff)) >>> 0;
       return isPrivateIpv4Int(mappedV4);
     }
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) return true;
+    // 2002::/16 (6to4 — embeds arbitrary IPv4 in g1:g2, e.g. 2002:7f00:0001::1 -> 127.0.0.1)
+    if (g0 === 0x2002) {
+      const embeddedV4 = (((g1 & 0xffff) << 16) | (g2 & 0xffff)) >>> 0;
+      return isPrivateIpv4Int(embeddedV4);
+    }
+    // 100::/64 (RFC 6666 Discard-Only)
+    if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+    // 2001::/32 (Teredo tunneling)
+    if (g0 === 0x2001 && g1 === 0x0000) return true;
     // fc00::/7 (Unique Local Address)
     if ((g0 & 0xfe00) === 0xfc00) return true;
     // fe80::/10 (Link-local)
@@ -222,7 +234,7 @@ export async function validateProxyTargetUrl(
     throw new Error('Embedded URL credentials are not permitted; use the Authorization header instead');
   }
 
-  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!hostname) {
     throw new Error('URL hostname is required');
   }
