@@ -4,6 +4,18 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to build & publish (e.g. v2.1.0)'
+        required: true
+        default: 'v2.1.0'
+        type: string
+      skip_npm:
+        description: 'Skip npm publish step (useful when version is already on npm)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -11,43 +23,77 @@ permissions:
   id-token: write
 
 jobs:
-  verify-and-npm:
+  verify-and-publish:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "Releasing tag=${TAG} version=${VER}"
 
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 (supports npm OIDC Trusted Publishing)
+        uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           registry-url: 'https://registry.npmjs.org'
 
-      - run: npm ci
-      - run: npm run typecheck && npm test
+      - name: Install devDependencies, typecheck & run full test suite
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
 
-      - name: Publish to npm (when NPM_TOKEN secret is configured)
-        if: env.NPM_TOKEN != ''
+      - name: Verify zero runtime dependencies & clean secret scan
+        run: |
+          node -e "const p = require('./package.json'); if (Object.keys(p.dependencies || {}).length !== 0) process.exit(1);"
+          node dist/cli.js scan .
+
+      - name: Publish to npm (OIDC Trusted Publisher or NPM_TOKEN, idempotent)
+        if: inputs.skip_npm != true
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          if npm view "devanvil@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "devanvil@${PKG_VER} is already published on npm — skipping."
+            exit 0
+          fi
+          # Upgrade npm CLI for OIDC Trusted Publishing support (>= 11.5.1)
+          npm install -g npm@latest
+          npm publish --provenance --access public
 
-      - name: Build & Push Docker image to GHCR
+      - name: Log in to GitHub Container Registry (GHCR)
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Docker Build & Push
+      - name: Build & Push Docker image to GHCR
         run: |
-          IMAGE="ghcr.io/${{ github.repository_owner }}/devanvil"
-          TAG="${GITHUB_REF_NAME#v}"
-          docker build -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
-          docker push "$IMAGE:$TAG"
-          docker push "$IMAGE:latest"
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE="ghcr.io/${OWNER}/devanvil"
+          VER="${{ steps.meta.outputs.version }}"
+          docker build -t "${IMAGE}:${VER}" -t "${IMAGE}:latest" .
+          docker push "${IMAGE}:${VER}"
+          docker push "${IMAGE}:latest"
 
   build-sea-binaries:
-    needs: verify-and-npm
+    needs: verify-and-publish
     strategy:
       fail-fast: false
       matrix:
@@ -67,16 +113,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - run: npm ci
-      - run: npm run build:sea
+      - name: Build Node SEA blob
+        run: |
+          npm ci
+          npm run build:sea
 
-      - name: Inject SEA blob into standalone executable
+      - name: Inject SEA blob, smoke-test & compute SHA-256
         shell: bash
         run: |
+          set -euo pipefail
           BIN="sea-build/devanvil${{ matrix.ext }}"
           if [ "${{ runner.os }}" = "macOS" ]; then
             codesign --remove-signature "$BIN"
@@ -88,9 +138,19 @@ jobs:
           fi
           chmod +x "$BIN" || true
           "./$BIN" --version
+          "./$BIN" proto 0896011208446576416e76696c
           cp "$BIN" "sea-build/${{ matrix.artifact }}"
+          node -e "
+            const fs = require('node:fs'), crypto = require('node:crypto');
+            const h = crypto.createHash('sha256').update(fs.readFileSync('sea-build/${{ matrix.artifact }}')).digest('hex');
+            fs.writeFileSync('sea-build/${{ matrix.artifact }}.sha256', h + '  ${{ matrix.artifact }}\n');
+            console.log('SHA256:', h);
+          "
 
-      - name: Upload standalone binary to GitHub Release
+      - name: Upload standalone binary & checksum to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: sea-build/${{ matrix.artifact }}
+          tag_name: ${{ needs.verify-and-publish.outputs.tag }}
+          files: |
+            sea-build/${{ matrix.artifact }}
+            sea-build/${{ matrix.artifact }}.sha256

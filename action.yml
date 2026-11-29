@@ -1,0 +1,93 @@
+name: 'DevAnvil Security, Contract & API Gate'
+description: 'Zero-dependency offline secret scanner (SARIF 2.1.0), .env drift validator, OpenAPI contract drift gate, HTTP load gate & API test runner'
+author: 'abd77o'
+branding:
+  icon: 'shield'
+  color: 'orange'
+
+inputs:
+  mode:
+    description: 'Action mode: scan | env | run | drift | load'
+    required: false
+    default: 'scan'
+  version:
+    description: 'DevAnvil npm version to execute (default: latest)'
+    required: false
+    default: 'latest'
+  target:
+    description: 'Directory to scan, .env file path, devanvil.json workspace, or URL (for load)'
+    required: false
+    default: '.'
+  sarif-output:
+    description: 'Optional output path for SARIF 2.1.0 file (mode=scan)'
+    required: false
+    default: ''
+  env-example:
+    description: 'Path to .env.example (mode=env)'
+    required: false
+    default: '.env.example'
+  environment:
+    description: 'Workspace environment name (mode=run)'
+    required: false
+    default: ''
+  junit-output:
+    description: 'Optional JUnit XML output path (mode=run)'
+    required: false
+    default: ''
+  extra-args:
+    description: 'Extra CLI arguments passed directly to devanvil (e.g. for drift or load thresholds)'
+    required: false
+    default: ''
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run DevAnvil
+      shell: bash
+      env:
+        DA_MODE: ${{ inputs.mode }}
+        DA_VERSION: ${{ inputs.version }}
+        DA_TARGET: ${{ inputs.target }}
+        DA_SARIF_OUT: ${{ inputs.sarif-output }}
+        DA_ENV_EXAMPLE: ${{ inputs.env-example }}
+        DA_ENVIRONMENT: ${{ inputs.environment }}
+        DA_JUNIT_OUT: ${{ inputs.junit-output }}
+        DA_EXTRA_ARGS: ${{ inputs.extra-args }}
+      run: |
+        set -euo pipefail
+        if command -v devanvil >/dev/null 2>&1; then
+          CLI=(devanvil)
+        else
+          CLI=(npx --yes "devanvil@${DA_VERSION}")
+        fi
+
+        case "$DA_MODE" in
+          scan)
+            if [ -n "$DA_SARIF_OUT" ]; then
+              "${CLI[@]}" scan "$DA_TARGET" --sarif > "$DA_SARIF_OUT"
+            else
+              "${CLI[@]}" scan "$DA_TARGET"
+            fi
+            ;;
+          env)
+            "${CLI[@]}" env "$DA_TARGET" --example "$DA_ENV_EXAMPLE"
+            ;;
+          run)
+            ARGS=(run "$DA_TARGET")
+            [ -n "$DA_ENVIRONMENT" ] && ARGS+=(--env "$DA_ENVIRONMENT")
+            [ -n "$DA_JUNIT_OUT" ] && ARGS+=(--junit "$DA_JUNIT_OUT")
+            "${CLI[@]}" "${ARGS[@]}"
+            ;;
+          drift)
+            read -r -a EXTRA <<< "$DA_EXTRA_ARGS"
+            "${CLI[@]}" drift "${EXTRA[@]}"
+            ;;
+          load)
+            read -r -a EXTRA <<< "$DA_EXTRA_ARGS"
+            "${CLI[@]}" load "$DA_TARGET" "${EXTRA[@]}"
+            ;;
+          *)
+            echo "Unsupported mode: $DA_MODE" >&2
+            exit 1
+            ;;
+        esac
