@@ -1,6 +1,6 @@
 {
   "name": "devanvil",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Local-first, zero-dependency offline Developer Studio, MCP Server & CLI — 14 local studios: OpenAPI-to-Mock, Workspaces + Postman/HAR Import, Record & Replay, SSE Stream Tester, Secret & .env Guard (SARIF), LLM Token Studio, JWT, Regex/ReDoS & Pipelines.",
   "keywords": [
     "developer-tools",

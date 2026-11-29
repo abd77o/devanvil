@@ -163,7 +163,7 @@ describe('CLI End-to-End Execution', () => {
     }).trim();
 
   it('executes core CLI commands accurately', () => {
-    assert.equal(runCli(['--version']), 'devanvil v2.1.0');
+    assert.equal(runCli(['--version']), 'devanvil v2.1.1');
     assert.equal(runCli(['hash', 'sha256', 'abc']), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
     assert.equal(runCli(['encode', 'base64', 'DevAnvil']), 'RGV2QW52aWw=');
     assert.equal(runCli(['decode', 'base64', 'RGV2QW52aWw=']), 'DevAnvil');

@@ -201,7 +201,7 @@ describe('DevAnvil v1.2 Features: Repo Scanner, Importers, Workspaces, MCP & SSE
       result: { protocolVersion: string; serverInfo: { name: string; version: string } };
     };
     assert.equal(initRes.result.serverInfo.name, 'devanvil');
-    assert.equal(initRes.result.serverInfo.version, '2.1.0');
+    assert.equal(initRes.result.serverInfo.version, '2.1.1');
 
     const listRes = handleMcpMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) as {
       result: { tools: Array<{ name: string }> };
@@ -281,7 +281,7 @@ describe('DevAnvil v1.2 Features: Repo Scanner, Importers, Workspaces, MCP & SSE
       // 1. Version & new Studio #14 script
       const health = await apiJson(appInfo.url, '/api/health');
       assert.equal(health.status, 200);
-      assert.equal(health.json.version, '2.1.0');
+      assert.equal(health.json.version, '2.1.1');
       const uiRes = await fetch(`${appInfo.url}/tools-v12.js`);
       assert.equal(uiRes.status, 200);
 

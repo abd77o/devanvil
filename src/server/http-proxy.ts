@@ -110,7 +110,7 @@ export async function executeProxyRequest(
     }
 
     if (!Object.keys(cleanHeaders).some((k) => k.toLowerCase() === 'user-agent')) {
-      cleanHeaders['User-Agent'] = 'DevAnvil/2.1.0 (Local-First Developer Studio)';
+      cleanHeaders['User-Agent'] = 'DevAnvil/2.1.1 (Local-First Developer Studio)';
     }
     if (!Object.keys(cleanHeaders).some((k) => k.toLowerCase() === 'accept-encoding')) {
       cleanHeaders['Accept-Encoding'] = 'gzip, deflate, br';
@@ -318,7 +318,7 @@ export async function executeSseStreamRequest(
     headers['Accept'] = 'text/event-stream';
   }
   if (!Object.keys(headers).some((k) => k.toLowerCase() === 'user-agent')) {
-    headers['User-Agent'] = 'DevAnvil/2.1.0 (Local SSE Studio)';
+    headers['User-Agent'] = 'DevAnvil/2.1.1 (Local SSE Studio)';
   }
 
   let bodyBuf: Buffer | undefined;

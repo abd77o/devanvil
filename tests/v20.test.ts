@@ -272,7 +272,7 @@ describe('DevAnvil v2.0: Load Benchmarker, SQL Explain, Log Analyzer, Hardened W
 
     try {
       const health = await apiJson(appInfo.url, '/api/health');
-      assert.equal(health.json.version, '2.1.0');
+      assert.equal(health.json.version, '2.1.1');
       assert.equal((await fetch(`${appInfo.url}/tools-v20.js`)).status, 200);
 
       // 1. Load test allowed locally + SSRF blocked when allowPrivateProxy=false

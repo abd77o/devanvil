@@ -4,10 +4,10 @@ DevAnvil is designed from day one for developers handling sensitive payloads (JW
 
 ## Supported Versions
 
-| Version | Supported |
-| ------- | --------- |
-| 1.1.x   | Yes       |
-| 1.0.x   | Security fixes only |
+| Version   | Supported |
+| --------- | --------- |
+| `>= 2.1.1` | Yes (current hardened release) |
+| `<= 2.1.0` | Deprecated — please upgrade to `v2.1.1+` for SSRF, CSP, sandbox & parser security fixes |
 
 ## Threat Model & Built-in Defenses
 

@@ -2,6 +2,23 @@
 
 All notable changes to **DevAnvil** are documented in this file.
 
+## [2.1.1] - 2026-11-28
+
+### Security & Stability Hardening (Two-Pass Full Line-by-Line Audit)
+- **SSRF & Network Hardening** (`src/core/security.ts`, `src/core/tls.ts`, `src/server/ws-probe.ts`, `src/server/load-tester.ts`, `src/server/http-proxy.ts`):
+  - Blocked additional reserved ranges (`TEST-NET-2/3`, `6to4`, `RFC 8215 NAT64`, `Discard`, `Teredo`) and trailing-dot hostnames.
+  - Rejected embedded URL credentials in TLS/WebSocket probes, capped WebSocket buffer at `2 MB`, added upfront SSRF checks in the Load Benchmarker, enforced RFC 7230/CRLF/NUL header validation, bounded SSE proxy streams, and made TLS certificate date parsing `NaN`-safe.
+- **Server, Mock, Webhook & Persistence Hardening** (`src/server/app.ts`, `http-utils.ts`, `mock-store.ts`, `webhook-store.ts`, `recorder-store.ts`, `workspace-store.ts`, `routes/*.ts`):
+  - Blocked Mock routes from overriding CSP/security/hop-by-hop headers and re-applied strict security headers after mock execution.
+  - Hardened URL normalization, `decodeURIComponent`, finite `status`/`delayMs` checks (`400` on `NaN`), `asStringMap` prototype-key filtering, `readBody` `aborted` handling, `/api/pipeline/run` step validation, SSE `res.write` error handling, expanded recorder header redaction, and `0o600` atomic workspace writes.
+- **Sandbox, Parser, MCP & CLI Fixes** (`plugin-loader.ts`, `regex.ts`, `crypto.ts`, `jwt.ts`, `oauth-protobuf.ts`, `contract-drift.ts`, `secrets.ts`, `converters.ts`, `diff.ts`, `encoding.ts`, `cron.ts`, `curl.ts`, `mcp.ts`, `cli.ts`):
+  - Capped concurrent Worker+VM plugins at 4 with symlink/`realpath` checks, disabled VM `codeGeneration`, capped Regex replacement length at `10,000`, and blocked `BEGIN CERTIFICATE` HMAC confusion & overflow timestamps in JWT.
+  - Eliminated prototype-chain lookups across Diff, HTML entity decoding, Cron macros, cURL headers, Contract Drift (`isIP` IPv4/IPv6 check), and Protobuf (`BigInt` varint + `Object.create(null)`), and enforced nesting depth limits in YAML/TOML/JSONPath parsers.
+  - Aligned SARIF rule IDs (`HIGH_ENTROPY_TOKEN`), added MCP `json-schema`/`json-minified` aliases + `4 MB` parse cap, and fixed CLI `--max-error-rate` exit logic and `--port` validation.
+- **Studio UI, Browser Playground & Installers** (`src/ui/*`, `docs/playground.{js,css}`, `install.{sh,ps1}`, `action.yml`):
+  - Fixed missing `.finding.fail` and `.finding.warn` styles, fixed Unicode Basic Auth encoding (`utf8ToBase64`), guarded all `localStorage` and async `api()`/`fetch()` handlers across all 18 studios, capped JSON Tree depth, hardened browser Protobuf decoding, and enforced fail-closed SHA-256 checksum verification in `install.sh` and `install.ps1`.
+- **Verification**: Expanded test suite to **61 / 61 passing tests** across 15 suites (including 11 dedicated security & audit regression tests in `tests/audit.test.ts`), `0` runtime dependencies, clean secret scan.
+
 ## [2.1.0] - 2026-11-28
 
 ### Added — Contract, Auth & Wire Intelligence (18 Studios · 16 MCP Tools · 0 Runtime Deps)
