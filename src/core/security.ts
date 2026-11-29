@@ -8,6 +8,15 @@ export function isDangerousKey(key: string): boolean {
   return DANGEROUS_KEYS.has(key);
 }
 
+/**
+ * Checks strictly for `__proto__`, the property that triggers JS prototype mutation.
+ * Used by data-conversion parsers so legitimate user data keys named `constructor`
+ * or `prototype` are preserved safely as own properties via `Object.defineProperty`.
+ */
+export function isProtoKey(key: string): boolean {
+  return key === '__proto__';
+}
+
 export const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
 export const DEFAULT_MAX_DECOMPRESS_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -32,12 +41,48 @@ export function sanitizeObject<T>(value: T, maxDepth = 64, depth = 0): T {
   return Object.assign({}, clean) as T;
 }
 
+/**
+ * Fidelity-preserving sanitizer for data converters (JSON/YAML/TOML/CSV/XML/Query):
+ * strips `__proto__` to prevent prototype pollution, while preserving legitimate data
+ * keys like `constructor` and `prototype` safely as own data properties.
+ */
+export function sanitizeDataObject<T>(value: T, maxDepth = 64, depth = 0): T {
+  if (depth > maxDepth) {
+    throw new Error(`Maximum nesting depth (${maxDepth}) exceeded`);
+  }
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeDataObject(item, maxDepth, depth + 1)) as unknown as T;
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (key === '__proto__') continue;
+    Object.defineProperty(clean, key, {
+      value: sanitizeDataObject(val, maxDepth, depth + 1),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return clean as T;
+}
+
 export function safeJsonParse<T = unknown>(input: string, maxBytes = DEFAULT_MAX_BODY_BYTES): T {
   if (Buffer.byteLength(input, 'utf8') > maxBytes) {
     throw new Error(`Input exceeds maximum allowed size (${maxBytes} bytes)`);
   }
   const parsed: unknown = JSON.parse(input);
   return sanitizeObject(parsed) as T;
+}
+
+export function safeDataJsonParse<T = unknown>(input: string, maxBytes = DEFAULT_MAX_BODY_BYTES): T {
+  if (Buffer.byteLength(input, 'utf8') > maxBytes) {
+    throw new Error(`Input exceeds maximum allowed size (${maxBytes} bytes)`);
+  }
+  const parsed: unknown = JSON.parse(input);
+  return sanitizeDataObject(parsed) as T;
 }
 
 /**
@@ -287,8 +332,72 @@ export async function validateProxyTargetUrl(
   };
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+export function isLoopbackBindHost(host: string): boolean {
+  return LOOPBACK_HOSTS.has(host.trim().toLowerCase());
+}
+
 /**
- * Same-origin guard for mutating API endpoints when browsers include an Origin header.
+ * Extracts the normalized hostname (without port, keeping IPv6 brackets stripped) from a Host header.
+ */
+function extractHostHeaderHostname(hostHeader: string): string | null {
+  const trimmed = hostHeader.trim().toLowerCase();
+  if (!trimmed || /[\s/@\\]/.test(trimmed)) return null;
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx === -1) return null;
+    const rest = trimmed.slice(closeIdx + 1);
+    if (rest && !/^:\d{1,5}$/.test(rest)) return null;
+    return trimmed.slice(1, closeIdx);
+  }
+  const colonIdx = trimmed.lastIndexOf(':');
+  if (colonIdx !== -1) {
+    const portPart = trimmed.slice(colonIdx + 1);
+    if (!/^\d{1,5}$/.test(portPart)) return null;
+    return trimmed.slice(0, colonIdx);
+  }
+  return trimmed;
+}
+
+/**
+ * DNS Rebinding defense: validates the HTTP `Host` header against an explicit allowlist.
+ * - On loopback binds (default `127.0.0.1` / `localhost` / `::1`), only loopback hosts
+ *   plus any explicitly configured `allowedHosts` are accepted.
+ * - On wildcard binds (`0.0.0.0` / `::`), all valid hosts are permitted unless `allowedHosts`
+ *   is explicitly provided.
+ * - On specific LAN/interface IP binds, loopback + that IP + `allowedHosts` are permitted.
+ */
+export function isHostAllowed(
+  hostHeader: string | undefined,
+  bindHost: string,
+  allowedHosts: string[] = [],
+): boolean {
+  if (!hostHeader) return false;
+  const hostname = extractHostHeaderHostname(hostHeader);
+  if (!hostname) return false;
+
+  const normalizedBind = bindHost.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const customSet = new Set(
+    allowedHosts
+      .map((h) => h.trim().toLowerCase().replace(/^\[|\]$/g, ''))
+      .filter(Boolean),
+  );
+
+  if (customSet.has('*') || customSet.has(hostname)) return true;
+
+  if (normalizedBind === '0.0.0.0' || normalizedBind === '::') {
+    return customSet.size === 0;
+  }
+
+  if (hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1') {
+    return true;
+  }
+  return hostname === normalizedBind;
+}
+
+/**
+ * Same-origin guard for API & MCP endpoints when browsers include an Origin header.
  */
 export function isOriginAllowed(origin: string | undefined, hostHeader: string | undefined): boolean {
   if (!origin) return true; // Non-browser clients (CLI/curl) omit Origin

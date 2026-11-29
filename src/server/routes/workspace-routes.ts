@@ -15,6 +15,7 @@ import {
   asString,
   asStringMap,
   readJsonBody,
+  resolveHttpProcessEnv,
   sendJson,
   type RouteContext,
 } from '../http-utils.js';
@@ -142,7 +143,7 @@ export async function handleWorkspaceAndPluginRoutes(
     const report = await runCollection(col, {
       environmentName: activeEnv?.name,
       variables: activeEnv?.variables ?? {},
-      processEnv: process.env,
+      processEnv: resolveHttpProcessEnv(ctx),
       allowPrivate: allowPrivateProxy,
       timeoutMs: asOptionalNumber(body.timeoutMs),
       stopOnFailure: Boolean(body.stopOnFailure),

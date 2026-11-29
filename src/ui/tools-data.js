@@ -631,6 +631,7 @@
         },
         {
           label: 'Redact Secrets -> Pretty JSON',
+          // devanvil-ignore-next-line (intentional demo fixture for Secret Redaction pipeline)
           input: '{"service":"billing","aws":"AKIAIOSFODNN7EXAMPLE","db":"postgres://admin:SecretPass99@db:5432/app"}',
           steps: [{ op: 'redact_secrets', enabled: true }, { op: 'json_pretty', enabled: true }],
         },

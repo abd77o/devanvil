@@ -13,6 +13,7 @@ import {
   asString,
   asStringMap,
   readJsonBody,
+  resolveHttpProcessEnv,
   sendJson,
   type RouteContext,
 } from '../http-utils.js';
@@ -43,7 +44,7 @@ export async function handleNetworkRoutes(
         const resolved = interpolateRequestWithEnv(
           { method: reqMethod, url: targetUrl, headers: reqHeaders, body: reqBody },
           activeEnv.variables,
-          { processEnv: process.env },
+          { processEnv: resolveHttpProcessEnv(ctx) },
         );
         reqMethod = resolved.method;
         targetUrl = resolved.url;
@@ -120,7 +121,7 @@ export async function handleNetworkRoutes(
         const resolved = interpolateRequestWithEnv(
           { method: reqMethod, url: targetUrl, headers: reqHeaders, body: reqBody },
           activeEnv.variables,
-          { processEnv: process.env },
+          { processEnv: resolveHttpProcessEnv(ctx) },
         );
         targetUrl = resolved.url;
         reqHeaders = resolved.headers;
@@ -156,7 +157,7 @@ export async function handleNetworkRoutes(
       const resolved = interpolateRequestWithEnv(
         { method: 'GET', url: targetUrl, headers: reqHeaders, body: '' },
         activeEnv.variables,
-        { processEnv: process.env },
+        { processEnv: resolveHttpProcessEnv(ctx) },
       );
       targetUrl = resolved.url;
       reqHeaders = resolved.headers;
@@ -201,7 +202,7 @@ export async function handleNetworkRoutes(
       const resolved = interpolateRequestWithEnv(
         { method: 'POST', url: targetUrl, headers: reqHeaders, body: '' },
         activeEnv.variables,
-        { processEnv: process.env },
+        { processEnv: resolveHttpProcessEnv(ctx) },
       );
       targetUrl = resolved.url;
       reqHeaders = resolved.headers;
@@ -256,7 +257,7 @@ export async function handleNetworkRoutes(
         const resolved = interpolateRequestWithEnv(
           { method: reqMethod, url: targetUrl, headers: reqHeaders, body: reqBody },
           activeEnv.variables,
-          { processEnv: process.env },
+          { processEnv: resolveHttpProcessEnv(ctx) },
         );
         reqMethod = resolved.method;
         targetUrl = resolved.url;
@@ -491,6 +492,10 @@ export async function handleNetworkRoutes(
       return true;
     }
     const channel = assertSafeChannelName(rawCh);
+    if (!webhookStore.canSubscribe()) {
+      sendJson(res, 503, { error: 'Maximum concurrent SSE listeners reached; try again later' }, denyIframe);
+      return true;
+    }
     applySecurityHeaders(res, denyIframe);
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',

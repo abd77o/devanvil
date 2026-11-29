@@ -11,9 +11,9 @@ inputs:
     required: false
     default: 'scan'
   version:
-    description: 'DevAnvil npm version to execute (default: latest)'
+    description: 'DevAnvil npm version to execute (pinned to matching release by default)'
     required: false
-    default: 'latest'
+    default: '2.1.1'
   target:
     description: 'Directory to scan, .env file path, devanvil.json workspace, or URL (for load)'
     required: false
@@ -35,7 +35,7 @@ inputs:
     required: false
     default: ''
   extra-args:
-    description: 'Extra CLI arguments passed directly to devanvil (e.g. for drift or load thresholds)'
+    description: 'Extra CLI arguments passed directly to devanvil (supports single/double quotes safely)'
     required: false
     default: ''
 
@@ -61,6 +61,37 @@ runs:
           CLI=(npx --yes "devanvil@${DA_VERSION}")
         fi
 
+        parse_extra_args() {
+          EXTRA=()
+          [ -z "${DA_EXTRA_ARGS:-}" ] && return 0
+          while IFS= read -r -d '' arg; do
+            EXTRA+=("$arg")
+          done < <(node -e '
+            const src = process.env.DA_EXTRA_ARGS || "";
+            const out = [];
+            let cur = "", q = "", esc = false, has = false;
+            for (let i = 0; i < src.length; i++) {
+              const ch = src[i];
+              if (esc) { cur += ch; esc = false; has = true; continue; }
+              if (ch === "\\" && q !== "\x27") { esc = true; has = true; continue; }
+              if (q) {
+                if (ch === q) { q = ""; } else { cur += ch; }
+                has = true;
+                continue;
+              }
+              if (ch === "\x27" || ch === "\"") { q = ch; has = true; continue; }
+              if (/\s/.test(ch)) {
+                if (has) { out.push(cur); cur = ""; has = false; }
+                continue;
+              }
+              cur += ch; has = true;
+            }
+            if (q) { console.error("Unterminated quote in extra-args"); process.exit(2); }
+            if (has) out.push(cur);
+            for (const a of out) process.stdout.write(a + "\0");
+          ')
+        }
+
         case "$DA_MODE" in
           scan)
             if [ -n "$DA_SARIF_OUT" ]; then
@@ -79,11 +110,11 @@ runs:
             "${CLI[@]}" "${ARGS[@]}"
             ;;
           drift)
-            read -r -a EXTRA <<< "$DA_EXTRA_ARGS"
+            parse_extra_args
             "${CLI[@]}" drift ${EXTRA[@]+"${EXTRA[@]}"}
             ;;
           load)
-            read -r -a EXTRA <<< "$DA_EXTRA_ARGS"
+            parse_extra_args
             "${CLI[@]}" load "$DA_TARGET" ${EXTRA[@]+"${EXTRA[@]}"}
             ;;
           *)

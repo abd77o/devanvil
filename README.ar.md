@@ -98,10 +98,34 @@ git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compos
   <img src="docs/architecture.png" alt="معمارية DevAnvil المكونة من 4 طبقات" width="100%" />
 </div>
 
-- **صفر مكتبات خارجية (`dependencies: {}`)** و **0 ثغرات** في `npm audit`.
-- **حماية SSRF + DNS Pinning**، **Strict CSP بدون أي `innerHTML`**، حماية **Prototype Pollution** و **XXE**، وحماية **Slowloris** و **ReDoS**.
-- **64/64 اختبار آلي ناجح** تشمل اختبارات اختراق أمني ومراجعة شاملة وتكامل MCP و SSE و CLI و Browser E2E.
-- نتائج قياس حقيقية (`npm run bench`): **279 ألف UUIDv7/ثانية**، **60 ألف فحص أسرار/ثانية**، **44 ألف تحقق JWT/ثانية**، و **17 ألف ملف OpenAPI/ثانية**.
+### الأمان بالتصميم (التفاصيل الكاملة في [SECURITY.md](SECURITY.md))
+
+- **صفر مكتبات تشغيل خارجية (`dependencies: {}`)** و **0 ثغرات** في `npm audit`.
+- **حماية DNS Rebinding وعزل `process.env` ومصادقة اختيارية**:
+  - يرتبط بـ `127.0.0.1` افتراضيًا مع فحص صارم لترويستي `Host` و `Origin` على كل مسارات `/api/*` و `/mcp` (بما فيها `GET`).
+  - يعزل متغيرات بيئة النظام (`process.env`) عن طلبات HTTP افتراضيًا (ولا تُفعّل إلا صراحةً عبر `--allow-process-env` أو قائمة محددة `--env-allow`).
+  - يدعم حماية التوكن (`--auth-token auto` أو `DEVANVIL_AUTH_TOKEN`) بمقارنة زمنية ثابتة عند النشر عبر Docker أو الشبكة المحلية.
+- **حماية SSRF + تثبيت الـ IP على المقبس (DNS Pinning)**، **Strict CSP بدون أي `innerHTML`**، حماية **Prototype Pollution** و **XXE** و **Slowloris** و **ReDoS**، وتنقيح الأسرار داخل طلبات وردود **Traffic Recorder**.
+- **74/74 اختبار آلي ناجح** تشمل اختبارات اختراق أمني ومراجعة شاملة وتكامل MCP و SSE و CLI و Browser E2E.
+
+### قياسات الأداء الحقيقية (`npm run bench`)
+
+| العملية | السرعة (ops/sec) |
+| --- | ---: |
+| توليد معرّفات `UUIDv7` (RFC 9562) | **~279,000 / ثانية** |
+| فحص وتنقيح الأسرار أوفلاين (`scanSecrets`) | **~60,000 / ثانية** |
+| التحقق من تواقيع `JWT HS256` | **~44,000 / ثانية** |
+| تحليل مواصفات `OpenAPI 3.0 YAML` وتوليد Mocks | **~17,000 / ثانية** |
+
+### المساهمة وخارطة الطريق
+
+تعرّف على [خارطة الطريق (ROADMAP.md)](docs/ROADMAP.md) ودليل المساهمة [CONTRIBUTING.md](CONTRIBUTING.md). نرحّب بالمساهمات في الاستوديوهات الجديدة، اختبارات الأداء، التوثيق، والتدقيق الأمني!
+
+---
+
+## الترخيص
+
+مُرخّص تحت [رخصة MIT](LICENSE) © 2026 [abd77o](https://github.com/abd77o).
 
 ---
 

@@ -238,6 +238,7 @@ components:
     render(root) {
       const sampleText = [
         '# Sample config snippet — safe synthetic values assembled for demo',
+        // devanvil-ignore-next-line (intentional synthetic demo fixture for Secret Guard UI)
         'DATABASE_URL=postgres://admin:SuperSecretPass99@db.internal:5432/prod',
         `AWS_ACCESS_KEY_ID=${['AKIA', 'IOSFODNN7EXAMPLE'].join('')}`,
         `STRIPE_SECRET=${['sk', 'live', '51DemoFixtureExample0000000000'].join('_')}`,

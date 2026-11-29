@@ -1,5 +1,6 @@
 import * as crypto from 'node:crypto';
 import type { SavedApiRequest } from '../core/importers.js';
+import { scanSecrets } from '../core/secrets.js';
 import { safeJsonParse } from '../core/security.js';
 import type { MockRouteInput } from './mock-store.js';
 
@@ -18,8 +19,10 @@ export interface RecordedTrafficEntry {
 }
 
 const MAX_RECORDED_ENTRIES = 100;
+const MAX_RECORDED_BODY_BYTES = 128 * 1024;
 const SENSITIVE_HEADER_NAMES = new Set(['authorization', 'cookie', 'set-cookie', 'x-api-key', 'proxy-authorization']);
 const SENSITIVE_HEADER_RE = /(?:auth|token|secret|api[-_]?key|password|session|cookie)/i;
+const SENSITIVE_BODY_FIELD_RE = /(?:password|passphrase|secret|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|private[_-]?key|client[_-]?secret|session[_-]?token)/i;
 
 function redactHeaders(headers: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -27,6 +30,45 @@ function redactHeaders(headers: Record<string, string>): Record<string, string> 
     out[k] = SENSITIVE_HEADER_NAMES.has(k.toLowerCase()) || SENSITIVE_HEADER_RE.test(k) ? '[REDACTED]' : v;
   }
   return out;
+}
+
+function redactJsonFields(val: unknown, depth = 0): unknown {
+  if (depth > 16 || val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map((item) => redactJsonFields(item, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (SENSITIVE_BODY_FIELD_RE.test(k) && typeof v === 'string' && v.length > 0) {
+      out[k] = '[REDACTED]';
+    } else {
+      out[k] = redactJsonFields(v, depth + 1);
+    }
+  }
+  return out;
+}
+
+function truncateAndRedactBody(raw: string): string {
+  const truncated = raw.slice(0, MAX_RECORDED_BODY_BYTES);
+  if (!truncated) return truncated;
+  let result = truncated;
+  try {
+    const trimmed = truncated.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      const parsed = safeJsonParse(trimmed);
+      const scrubbed = redactJsonFields(parsed);
+      result = JSON.stringify(scrubbed);
+    }
+  } catch {
+    // Non-JSON payload; fall through to pattern-based secret redaction
+  }
+  try {
+    const scanned = scanSecrets(result, { checkHighEntropy: false });
+    if (scanned.totalFindings > 0) {
+      result = scanned.redactedText;
+    }
+  } catch {
+    // Keep truncated body if scanner limit is ever exceeded
+  }
+  return result;
 }
 
 function inferJsonSchema(val: unknown, depth = 0): Record<string, unknown> {
@@ -74,7 +116,8 @@ export class RecorderStore {
       recordedAt: new Date().toISOString(),
       ...input,
       requestHeaders: redactHeaders(input.requestHeaders),
-      responseBody: input.responseBody.slice(0, 128 * 1024),
+      ...(input.requestBody !== undefined ? { requestBody: truncateAndRedactBody(input.requestBody) } : {}),
+      responseBody: truncateAndRedactBody(input.responseBody),
     };
     this.entries.unshift(entry);
     if (this.entries.length > MAX_RECORDED_ENTRIES) {

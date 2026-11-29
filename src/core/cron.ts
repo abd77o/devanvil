@@ -125,10 +125,31 @@ export function parseCron(expression: string): ParsedCron {
 export function describeCron(expression: string): string {
   const parsed = parseCron(expression);
   const fields = parsed.normalized.split(/\s+/);
+  const secF = parsed.hasSeconds ? fields[0]! : undefined;
   const [minF, hourF, domF, monF, dowF] = parsed.hasSeconds ? fields.slice(1) : fields;
 
   const parts: string[] = [];
-  if (minF === '*' && hourF === '*') {
+  if (parsed.hasSeconds && secF !== undefined) {
+    if (secF === '*' && minF === '*' && hourF === '*') {
+      parts.push('Every second');
+    } else if (secF.startsWith('*/') && minF === '*' && hourF === '*') {
+      parts.push(`Every ${secF.slice(2)} seconds`);
+    } else if (minF === '*' && hourF === '*') {
+      parts.push(`At second ${secF} of every minute`);
+    } else if (secF.startsWith('*/')) {
+      parts.push(`Every ${secF.slice(2)} seconds at minute ${minF}, hour ${hourF} UTC`);
+    } else if (/^\d+$/.test(secF) && /^\d+$/.test(minF!) && /^\d+$/.test(hourF!)) {
+      parts.push(`At ${hourF!.padStart(2, '0')}:${minF!.padStart(2, '0')}:${secF.padStart(2, '0')} UTC`);
+    } else if (minF!.startsWith('*/') && hourF === '*') {
+      parts.push(`At second ${secF} past every ${minF!.slice(2)} minutes`);
+    } else if (hourF!.startsWith('*/')) {
+      parts.push(`At minute ${minF}, second ${secF} past every ${hourF!.slice(2)} hours`);
+    } else if (hourF === '*') {
+      parts.push(`At minute ${minF}, second ${secF} of every hour`);
+    } else {
+      parts.push(`At second ${secF}, minute ${minF} during hour(s) ${hourF} UTC`);
+    }
+  } else if (minF === '*' && hourF === '*') {
     parts.push('Every minute');
   } else if (minF!.startsWith('*/') && hourF === '*') {
     parts.push(`Every ${minF!.slice(2)} minutes`);

@@ -75,6 +75,10 @@ export class WebhookStore {
     return total;
   }
 
+  canSubscribe(): boolean {
+    return this.totalListeners() < MAX_SSE_CLIENTS;
+  }
+
   subscribe(rawChannel: string, res: ServerResponse): () => void {
     const channel = assertSafeChannelName(rawChannel);
     if (this.totalListeners() >= MAX_SSE_CLIENTS) {

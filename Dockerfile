@@ -16,6 +16,9 @@ COPY LICENSE README.md ./
 USER node
 EXPOSE 4321
 
+# Security note: container binds 0.0.0.0 so Docker port-forwarding works.
+# Publish ONLY to loopback on your host:  docker run -p 127.0.0.1:4321:4321 ...
+# If exposing on a shared network/LAN, set: -e DEVANVIL_AUTH_TOKEN=<strong-random-token>
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:4321/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 

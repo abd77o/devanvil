@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import * as http from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -6,7 +6,13 @@ import { createRequire } from 'node:module';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { assertSafeChannelName, isOriginAllowed, safeJsonParse } from '../core/security.js';
+import {
+  assertSafeChannelName,
+  isHostAllowed,
+  isLoopbackBindHost,
+  isOriginAllowed,
+  safeJsonParse,
+} from '../core/security.js';
 import { applySecurityHeaders, readBody, sendJson, type RouteContext } from './http-utils.js';
 import { handleMcpMessage, MCP_PROTOCOL_VERSION, MCP_TOOLS, type JsonRpcRequest } from './mcp.js';
 import { MockStore } from './mock-store.js';
@@ -24,10 +30,37 @@ export interface DevAnvilServerOptions {
   host?: string;
   port?: number;
   allowPrivateProxy?: boolean;
+  allowProcessEnv?: boolean;
+  allowedProcessEnvKeys?: string[];
+  allowedHosts?: string[];
+  authToken?: string;
   denyIframe?: boolean;
   uiDir?: string;
   workspaceFile?: string;
   pluginsDir?: string;
+}
+
+function constantTimeTokenEquals(candidate: string, expected: string): boolean {
+  const hashA = createHash('sha256').update(candidate, 'utf8').digest();
+  const hashB = createHash('sha256').update(expected, 'utf8').digest();
+  return timingSafeEqual(hashA, hashB);
+}
+
+function extractRequestToken(req: IncomingMessage, urlObj: URL, allowQueryParam: boolean): string | undefined {
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string') {
+    const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
+    if (match && match[1]) return match[1].trim();
+  }
+  const headerToken = req.headers['x-devanvil-token'];
+  if (typeof headerToken === 'string' && headerToken.trim()) {
+    return headerToken.trim();
+  }
+  if (allowQueryParam) {
+    const qp = urlObj.searchParams.get('token');
+    if (qp && qp.trim()) return qp.trim();
+  }
+  return undefined;
 }
 
 const MIME_TYPES: Record<string, string> = {
@@ -100,6 +133,10 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
   const bindHost = options.host ?? '127.0.0.1';
   const bindPort = options.port ?? 4321;
   const allowPrivateProxy = Boolean(options.allowPrivateProxy);
+  const allowProcessEnv = Boolean(options.allowProcessEnv);
+  const allowedProcessEnvKeys = options.allowedProcessEnvKeys?.map((k) => k.trim()).filter(Boolean);
+  const allowedHosts = options.allowedHosts?.map((h) => h.trim()).filter(Boolean) ?? [];
+  const authToken = options.authToken?.trim() || undefined;
   const denyIframe = Boolean(options.denyIframe);
   const uiRoot = resolveUiDir(options.uiDir);
   const realUiRoot = existsSync(uiRoot) ? realpathSync(uiRoot) : uiRoot;
@@ -122,6 +159,8 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     bindHost,
     startedAt,
     allowPrivateProxy,
+    allowProcessEnv,
+    allowedProcessEnvKeys,
     denyIframe,
     mockStore,
     webhookStore,
@@ -234,6 +273,14 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
 
     // 3. MCP Streamable HTTP Transport: GET/POST /mcp (JSON-RPC 2.0)
     if (pathname === '/mcp') {
+      if (!isHostAllowed(req.headers.host, bindHost, allowedHosts)) {
+        sendJson(res, 403, { error: 'Forbidden: disallowed Host header (DNS rebinding guard)' }, denyIframe);
+        return;
+      }
+      if (!isOriginAllowed(req.headers.origin, req.headers.host)) {
+        sendJson(res, 403, { error: 'Forbidden: cross-origin MCP request blocked by DevAnvil Origin Guard' }, denyIframe);
+        return;
+      }
       if (method === 'GET') {
         sendJson(
           res,
@@ -251,9 +298,13 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
         return;
       }
       if (method === 'POST') {
-        if (!isOriginAllowed(req.headers.origin, req.headers.host)) {
-          sendJson(res, 403, { error: 'Forbidden: cross-origin MCP request blocked by DevAnvil Origin Guard' }, denyIframe);
-          return;
+        if (authToken) {
+          const provided = extractRequestToken(req, urlObj, false);
+          if (!provided || !constantTimeTokenEquals(provided, authToken)) {
+            res.setHeader('WWW-Authenticate', 'Bearer realm="DevAnvil"');
+            sendJson(res, 401, { error: 'Unauthorized: valid Bearer or X-DevAnvil-Token required' }, denyIframe);
+            return;
+          }
         }
         const raw = await readBody(req);
         if (!raw.trim()) {
@@ -309,9 +360,20 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
 
     // 4. Internal Workbench API: /api/*
     if (pathname.startsWith('/api/')) {
-      if (method !== 'GET' && method !== 'HEAD') {
-        if (!isOriginAllowed(req.headers.origin, req.headers.host)) {
-          sendJson(res, 403, { error: 'Forbidden: cross-origin API mutation blocked by DevAnvil Origin Guard' }, denyIframe);
+      if (!isHostAllowed(req.headers.host, bindHost, allowedHosts)) {
+        sendJson(res, 403, { error: 'Forbidden: disallowed Host header (DNS rebinding guard)' }, denyIframe);
+        return;
+      }
+      if (!isOriginAllowed(req.headers.origin, req.headers.host)) {
+        sendJson(res, 403, { error: 'Forbidden: cross-origin API request blocked by DevAnvil Origin Guard' }, denyIframe);
+        return;
+      }
+      if (authToken && !(method === 'GET' && pathname === '/api/health')) {
+        const allowSseQuery = method === 'GET' && /^\/api\/webhooks\/[^/]+\/stream$/.test(pathname);
+        const provided = extractRequestToken(req, urlObj, allowSseQuery);
+        if (!provided || !constantTimeTokenEquals(provided, authToken)) {
+          res.setHeader('WWW-Authenticate', 'Bearer realm="DevAnvil"');
+          sendJson(res, 401, { error: 'Unauthorized: valid Bearer or X-DevAnvil-Token required' }, denyIframe);
           return;
         }
       }
@@ -359,7 +421,18 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
           },
           security: {
             ssrfGuard: allowPrivateProxy ? 'permissive (private IPs enabled)' : 'strict (private/metadata IPs blocked)',
-            originGuard: 'active',
+            hostGuard: isLoopbackBindHost(bindHost)
+              ? 'strict-loopback'
+              : allowedHosts.length > 0
+                ? 'allowlist'
+                : 'wildcard-bind',
+            originGuard: 'active (GET & mutations)',
+            processEnvInterpolation: allowProcessEnv
+              ? allowedProcessEnvKeys && allowedProcessEnvKeys.length > 0
+                ? 'allowlist'
+                : 'enabled'
+              : 'disabled (HTTP-isolated)',
+            authTokenRequired: Boolean(authToken),
             csp: 'strict-self',
             pluginSandbox: 'worker_threads+vm (no codegen, 48MB cap)',
             slowlorisTimeouts: 'active',

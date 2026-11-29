@@ -70,16 +70,45 @@
     }
   }
 
+  function getSessionAuthToken() {
+    try {
+      return sessionStorage.getItem('devanvil.authToken') || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function setSessionAuthToken(tok) {
+    try {
+      if (tok) sessionStorage.setItem('devanvil.authToken', tok);
+      else sessionStorage.removeItem('devanvil.authToken');
+    } catch {
+      // Ignore storage errors in sandboxed iframes
+    }
+  }
+
   async function api(path, options = {}) {
+    const token = getSessionAuthToken();
     const init = {
       method: options.method || (options.body !== undefined ? 'POST' : 'GET'),
-      headers: { Accept: 'application/json', ...(options.headers || {}) },
+      headers: {
+        Accept: 'application/json',
+        ...(token ? { 'X-DevAnvil-Token': token } : {}),
+        ...(options.headers || {}),
+      },
     };
     if (options.body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(options.body);
     }
-    const resp = await fetch(path, init);
+    let resp = await fetch(path, init);
+    if (resp.status === 401 && !options._retriedAuth) {
+      const entered = window.prompt('DevAnvil server requires an auth token (--auth-token / DEVANVIL_AUTH_TOKEN):');
+      if (entered && entered.trim()) {
+        setSessionAuthToken(entered.trim());
+        return api(path, { ...options, _retriedAuth: true });
+      }
+    }
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       throw new Error(data.error || `HTTP ${resp.status}`);

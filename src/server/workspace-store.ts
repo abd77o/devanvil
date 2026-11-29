@@ -64,10 +64,21 @@ function sanitizeVarMap(raw: unknown): Record<string, string> {
   return out;
 }
 
+const KNOWN_WORKSPACE_KEYS = new Set([
+  'schemaVersion',
+  'name',
+  'activeEnvironmentId',
+  'environments',
+  'collections',
+  'mockRoutes',
+  'updatedAt',
+]);
+
 export class WorkspaceStore {
   private readonly filePath?: string;
   private readonly localSecretsPath?: string;
   private localEnvOverrides: Record<string, Record<string, string>> = Object.create(null);
+  private extraFields: Record<string, unknown> = {};
   private data: DevAnvilWorkspaceData;
 
   constructor(filePath?: string) {
@@ -424,11 +435,20 @@ export class WorkspaceStore {
     return true;
   }
 
-  public importWorkspaceJson(rawJson: string): DevAnvilWorkspaceData {
+  public importWorkspaceJson(rawJson: string, options: { persist?: boolean } = {}): DevAnvilWorkspaceData {
+    const { persist = true } = options;
     const parsed = safeJsonParse<Record<string, unknown>>(rawJson);
     if (!parsed || typeof parsed !== 'object') {
       throw new Error('Invalid DevAnvil workspace JSON');
     }
+    const preservedExtras: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!KNOWN_WORKSPACE_KEYS.has(k) && !isDangerousKey(k)) {
+        preservedExtras[k] = v;
+      }
+    }
+    this.extraFields = preservedExtras;
+
     const envs = Array.isArray(parsed.environments)
       ? (parsed.environments as Array<Record<string, unknown>>)
           .slice(0, MAX_ENVIRONMENTS)
@@ -466,9 +486,14 @@ export class WorkspaceStore {
       environments: envs.length > 0 ? envs : this.data.environments,
       collections: cols,
       mockRoutes,
-      updatedAt: new Date().toISOString(),
+      updatedAt:
+        !persist && typeof parsed.updatedAt === 'string' && parsed.updatedAt
+          ? parsed.updatedAt
+          : new Date().toISOString(),
     };
-    this.persistToDisk();
+    if (persist) {
+      this.persistToDisk();
+    }
     return this.data;
   }
 
@@ -492,7 +517,7 @@ export class WorkspaceStore {
 
   private loadFromDisk(filePath: string): void {
     const raw = fs.readFileSync(filePath, 'utf8');
-    this.importWorkspaceJson(raw);
+    this.importWorkspaceJson(raw, { persist: false });
   }
 
   private persistToDisk(): void {
@@ -502,7 +527,8 @@ export class WorkspaceStore {
     // Atomic write-temp-then-rename with unpredictable suffix & restricted owner-only permissions
     const suffix = crypto.randomBytes(6).toString('hex');
     const tmpPath = `${this.filePath}.${process.pid}.${suffix}.tmp`;
-    fs.writeFileSync(tmpPath, `${JSON.stringify(this.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    const serialized = { ...this.extraFields, ...this.data };
+    fs.writeFileSync(tmpPath, `${JSON.stringify(serialized, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmpPath, this.filePath);
   }
 }

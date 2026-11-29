@@ -1,9 +1,13 @@
 import * as assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import * as http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { checkOpenApiContractDrift } from '../src/core/contract-drift.js';
 import { convertData, parseToml, parseXml, parseYaml, stringifyXml } from '../src/core/converters.js';
-import { parseCron } from '../src/core/cron.js';
+import { describeCron, parseCron } from '../src/core/cron.js';
 import { deriveKey } from '../src/core/crypto.js';
 import { parseCurlCommand } from '../src/core/curl.js';
 import { diffJsonSemantic } from '../src/core/diff.js';
@@ -12,10 +16,12 @@ import { decodeJwt, verifyJwt } from '../src/core/jwt.js';
 import { decodeProtobufWire, generatePkceBundle } from '../src/core/oauth-protobuf.js';
 import { testRegex } from '../src/core/regex.js';
 import { formatSecretsAsSarif, scanSecrets } from '../src/core/secrets.js';
-import { isPrivateIp, validateProxyTargetUrl } from '../src/core/security.js';
+import { isHostAllowed, isPrivateIp, validateProxyTargetUrl } from '../src/core/security.js';
 import { createDevAnvilServer } from '../src/server/app.js';
 import { asStringMap } from '../src/server/http-utils.js';
 import { executeMcpTool } from '../src/server/mcp.js';
+import { RecorderStore } from '../src/server/recorder-store.js';
+import { WorkspaceStore } from '../src/server/workspace-store.js';
 
 describe('Security & Line-by-Line Audit Regression Suite', () => {
   it('blocks extended SSRF ranges (TEST-NET-2/3, 6to4, RFC 8215 NAT64, Discard, Teredo, trailing dot)', async () => {
@@ -362,5 +368,356 @@ describe('Security & Line-by-Line Audit Regression Suite', () => {
 
     const netJs = readFileSync('src/ui/tools-network.js', 'utf8');
     assert.match(netJs, /multipart\/form-data; boundary=/);
+  });
+
+  it('isolates process.env on HTTP routes by default and enforces allowlist when opted in', async () => {
+    const echoServer = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ headers: req.headers }));
+    });
+    await new Promise<void>((resolve) => echoServer.listen(0, '127.0.0.1', resolve));
+    const echoAddr = echoServer.address();
+    assert.ok(echoAddr && typeof echoAddr === 'object');
+    const echoUrl = `http://127.0.0.1:${echoAddr.port}/echo`;
+
+    process.env.__DA_AUDIT_SECRET__ = 'super-secret-host-env';
+    process.env.__DA_AUDIT_PUBLIC__ = 'allowed-public-env';
+
+    // Default server: allowProcessEnv = false
+    const defaultApp = createDevAnvilServer({ host: '127.0.0.1', port: 0, allowPrivateProxy: true });
+    // Opt-in allowlist server
+    const allowlistApp = createDevAnvilServer({
+      host: '127.0.0.1',
+      port: 0,
+      allowPrivateProxy: true,
+      allowProcessEnv: true,
+      allowedProcessEnvKeys: ['__DA_AUDIT_PUBLIC__'],
+    });
+    try {
+      const defInfo = await defaultApp.start();
+      const resp1 = await fetch(`${defInfo.url}/api/proxy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'GET',
+          url: echoUrl,
+          headers: { 'X-Test-Leak': '{{env.__DA_AUDIT_SECRET__}}' },
+        }),
+      });
+      assert.equal(resp1.status, 200);
+      const data1 = (await resp1.json()) as { body: string };
+      const echoed1 = JSON.parse(data1.body) as { headers: Record<string, string> };
+      assert.equal(echoed1.headers['x-test-leak'], '{{env.__DA_AUDIT_SECRET__}}');
+      assert.equal(data1.body.includes('super-secret-host-env'), false);
+
+      const allowInfo = await allowlistApp.start();
+      const resp2 = await fetch(`${allowInfo.url}/api/proxy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'GET',
+          url: echoUrl,
+          headers: {
+            'X-Allowed': '{{env.__DA_AUDIT_PUBLIC__}}',
+            'X-Blocked': '{{env.__DA_AUDIT_SECRET__}}',
+          },
+        }),
+      });
+      assert.equal(resp2.status, 200);
+      const data2 = (await resp2.json()) as { body: string };
+      const echoed2 = JSON.parse(data2.body) as { headers: Record<string, string> };
+      assert.equal(echoed2.headers['x-allowed'], 'allowed-public-env');
+      assert.equal(echoed2.headers['x-blocked'], '{{env.__DA_AUDIT_SECRET__}}');
+    } finally {
+      delete process.env.__DA_AUDIT_SECRET__;
+      delete process.env.__DA_AUDIT_PUBLIC__;
+      await defaultApp.stop();
+      await allowlistApp.stop();
+      await new Promise<void>((resolve) => echoServer.close(() => resolve()));
+    }
+  });
+
+  it('blocks DNS rebinding via Host allowlist & cross-origin GET requests on sensitive /api/* and /mcp routes', async () => {
+    assert.equal(isHostAllowed('127.0.0.1:4321', '127.0.0.1'), true);
+    assert.equal(isHostAllowed('localhost:4321', '127.0.0.1'), true);
+    assert.equal(isHostAllowed('[::1]:4321', '127.0.0.1'), true);
+    assert.equal(isHostAllowed('evil.rebind.test:4321', '127.0.0.1'), false);
+    assert.equal(isHostAllowed('dev.internal:4321', '127.0.0.1', ['dev.internal']), true);
+
+    const app = createDevAnvilServer({ host: '127.0.0.1', port: 0, allowPrivateProxy: false });
+    const info = await app.start();
+
+    const rawHttpRequest = (
+      method: string,
+      path: string,
+      headers: Record<string, string>,
+      body?: string,
+    ): Promise<{ status: number; body: string }> =>
+      new Promise((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port: info.port, method, path, headers }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+        });
+        req.on('error', reject);
+        if (body) req.write(body);
+        req.end();
+      });
+
+    try {
+      // Attacker DNS-rebinding: Host and Origin match each other, but Host is NOT loopback!
+      for (const [m, p] of [
+        ['GET', '/api/workspace'],
+        ['GET', '/api/recorder'],
+        ['GET', '/api/plugins'],
+        ['POST', '/mcp'],
+      ] as const) {
+        const res = await rawHttpRequest(
+          m,
+          p,
+          { Host: `evil.rebind.test:${info.port}`, Origin: `http://evil.rebind.test:${info.port}` },
+          m === 'POST' ? '{"jsonrpc":"2.0","id":1,"method":"ping"}' : undefined,
+        );
+        assert.equal(res.status, 403, `Expected 403 DNS rebinding rejection on ${m} ${p}`);
+      }
+
+      // Cross-origin GET to sensitive /api/workspace even with valid loopback Host
+      const crossGet = await rawHttpRequest('GET', '/api/workspace', {
+        Host: `127.0.0.1:${info.port}`,
+        Origin: 'https://malicious.example',
+      });
+      assert.equal(crossGet.status, 403);
+
+      // Legitimate loopback request succeeds
+      const ok = await rawHttpRequest('GET', '/api/workspace', { Host: `127.0.0.1:${info.port}` });
+      assert.equal(ok.status, 200);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('enforces constant-time Bearer / X-DevAnvil-Token auth when authToken is configured', async () => {
+    const app = createDevAnvilServer({ host: '127.0.0.1', port: 0, authToken: 'da-secret-token-999' });
+    const info = await app.start();
+    try {
+      // /api/health stays accessible for liveness checks and reports authTokenRequired
+      const health = await fetch(`${info.url}/api/health`);
+      assert.equal(health.status, 200);
+      const healthJson = (await health.json()) as { security: { authTokenRequired: boolean } };
+      assert.equal(healthJson.security.authTokenRequired, true);
+
+      // Unauthenticated requests to API & MCP fail with 401
+      assert.equal((await fetch(`${info.url}/api/workspace`)).status, 401);
+      assert.equal(
+        (
+          await fetch(`${info.url}/api/plugins/p1/source`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: 'module.exports = {};' }),
+          })
+        ).status,
+        401,
+      );
+      assert.equal(
+        (
+          await fetch(`${info.url}/mcp`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+          })
+        ).status,
+        401,
+      );
+
+      // Wrong token fails with 401
+      assert.equal(
+        (await fetch(`${info.url}/api/workspace`, { headers: { Authorization: 'Bearer wrong-token' } })).status,
+        401,
+      );
+
+      // Valid Bearer & X-DevAnvil-Token succeed
+      assert.equal(
+        (await fetch(`${info.url}/api/workspace`, { headers: { Authorization: 'Bearer da-secret-token-999' } })).status,
+        200,
+      );
+      assert.equal(
+        (
+          await fetch(`${info.url}/mcp`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-DevAnvil-Token': 'da-secret-token-999' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+          })
+        ).status,
+        200,
+      );
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('preserves legitimate constructor/prototype data keys in convertData while blocking __proto__ pollution', () => {
+    const input = '{"constructor":"MyClass","prototype":{"version":2},"__proto__":{"polluted":true},"ok":true}';
+    const yaml = convertData(input, 'json', 'yaml');
+    assert.match(yaml, /constructor: MyClass/);
+    assert.match(yaml, /prototype:/);
+    assert.equal(yaml.includes('__proto__'), false);
+
+    const roundTrip = JSON.parse(convertData(yaml, 'yaml', 'json', { sortKeys: true })) as Record<string, unknown>;
+    assert.equal(roundTrip.constructor, 'MyClass');
+    assert.deepEqual(roundTrip.prototype, { version: 2 });
+    assert.equal(Object.prototype.hasOwnProperty.call(roundTrip, '__proto__'), false);
+    assert.equal(({} as Record<string, unknown>).polluted, undefined);
+
+    const tomlOut = convertData(input, 'json', 'toml');
+    assert.match(tomlOut, /constructor = "MyClass"/);
+    const fromToml = JSON.parse(convertData(tomlOut, 'toml', 'json')) as Record<string, unknown>;
+    assert.equal(fromToml.constructor, 'MyClass');
+    assert.deepEqual(fromToml.prototype, { version: 2 });
+  });
+
+  it('loads WorkspaceStore without mutating read-only files and preserves unknown custom top-level keys', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'devanvil-ws-ro-'));
+    const wsPath = join(dir, 'devanvil.json');
+    const initial = {
+      $schema: 'https://devanvil.dev/schema/v1.json',
+      teamOwner: 'platform-eng',
+      schemaVersion: 1,
+      name: 'RO Test Workspace',
+      activeEnvironmentId: 'env_1',
+      environments: [{ id: 'env_1', name: 'Dev', variables: { BASE_URL: 'http://localhost:3000' } }],
+      collections: [],
+      mockRoutes: [],
+      updatedAt: '2025-01-01T00:00:00.000Z',
+    };
+    writeFileSync(wsPath, `${JSON.stringify(initial, null, 2)}\n`, 'utf8');
+    const beforeMtime = statSync(wsPath).mtimeMs;
+    chmodSync(wsPath, 0o444);
+    try {
+      // Loading a read-only workspace must succeed without writing back to disk
+      const store = new WorkspaceStore(wsPath);
+      assert.equal(store.getSnapshot().name, 'RO Test Workspace');
+      assert.equal(store.getSnapshot().updatedAt, '2025-01-01T00:00:00.000Z');
+      assert.equal(statSync(wsPath).mtimeMs, beforeMtime);
+
+      // Once writable, saving a mutation preserves custom keys ($schema, teamOwner)
+      chmodSync(wsPath, 0o644);
+      store.addCollection('New Col', []);
+      const saved = JSON.parse(readFileSync(wsPath, 'utf8')) as Record<string, unknown>;
+      assert.equal(saved.$schema, 'https://devanvil.dev/schema/v1.json');
+      assert.equal(saved.teamOwner, 'platform-eng');
+    } finally {
+      try {
+        chmodSync(wsPath, 0o644);
+      } catch {
+        // ignore
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('describes 6-field cron expressions including the seconds field accurately', () => {
+    assert.equal(describeCron('*/5 * * * * *'), 'Every 5 seconds');
+    assert.equal(describeCron('* * * * * *'), 'Every second');
+    assert.match(describeCron('30 0 * * * *'), /second 30/i);
+    assert.match(describeCron('15 30 9 * * MON-FRI'), /09:30:15 UTC/);
+    assert.match(describeCron('15 30 9 * * MON-FRI'), /Monday, Tuesday, Wednesday, Thursday, Friday/);
+  });
+
+  it('truncates RecorderStore requestBody to 128 KB and redacts secrets in request & response bodies', () => {
+    const rec = new RecorderStore();
+    const bigBody = 'x'.repeat(160 * 1024);
+    const bigEntry = rec.record({
+      method: 'POST',
+      url: 'https://api.example.com/upload',
+      pathname: '/upload',
+      requestHeaders: { Authorization: 'Bearer secret-hdr' },
+      requestBody: bigBody,
+      status: 200,
+      responseContentType: 'application/json',
+      responseBody: '{"ok":true}',
+      durationMs: 12,
+    });
+    assert.ok(bigEntry);
+    assert.ok((bigEntry.requestBody?.length ?? 0) <= 128 * 1024);
+    assert.equal(bigEntry.requestHeaders.Authorization, '[REDACTED]');
+
+    const secretEntry = rec.record({
+      method: 'POST',
+      url: 'https://api.example.com/login',
+      pathname: '/login',
+      requestHeaders: { 'Content-Type': 'application/json' },
+      requestBody: JSON.stringify({
+        username: 'alice',
+        password: 'MySuperSecretPassword123!',
+        aws: ['AKIA', 'IOSFODNN7EXAMPLE'].join(''),
+      }),
+      status: 200,
+      responseContentType: 'application/json',
+      responseBody: JSON.stringify({
+        access_token: 'eyJhbGciOiJIUzI1NiJ9.payload.sig',
+        db: ['postgres://admin', ':TopSecret99@db:5432/prod'].join(''),
+      }),
+      durationMs: 15,
+    });
+    assert.ok(secretEntry);
+    assert.equal(secretEntry.requestBody?.includes('MySuperSecretPassword123!'), false);
+    assert.equal(secretEntry.requestBody?.includes(['AKIA', 'IOSFODNN7EXAMPLE'].join('')), false);
+    assert.equal(secretEntry.responseBody.includes('eyJhbGciOiJIUzI1NiJ9.payload.sig'), false);
+    assert.equal(secretEntry.responseBody.includes('TopSecret99'), false);
+  });
+
+  it('returns clean HTTP 503 before SSE headers when WebhookStore reaches MAX_SSE_CLIENTS', async () => {
+    const app = createDevAnvilServer({ host: '127.0.0.1', port: 0 });
+    const info = await app.start();
+    const unsubs: Array<() => void> = [];
+    try {
+      for (let i = 0; i < 50; i++) {
+        const dummyRes = { writableEnded: true, write: () => true } as unknown as http.ServerResponse;
+        unsubs.push(app.webhookStore.subscribe('cap-test', dummyRes));
+      }
+      assert.equal(app.webhookStore.canSubscribe(), false);
+
+      const resp = await fetch(`${info.url}/api/webhooks/cap-test/stream`);
+      assert.equal(resp.status, 503);
+      assert.match(resp.headers.get('content-type') ?? '', /application\/json/);
+      const body = (await resp.json()) as { error: string };
+      assert.match(body.error, /Maximum concurrent SSE listeners/i);
+    } finally {
+      for (const u of unsubs) u();
+      await app.stop();
+    }
+  });
+
+  it('supports devanvil jwt sign with empty payload and lists all CLI commands in --help', () => {
+    const cliPath = join(process.cwd(), 'dist', 'cli.js');
+    const signed = execFileSync(process.execPath, [cliPath, 'jwt', 'sign', '--secret', 'audit-secret'], {
+      encoding: 'utf8',
+    }).trim();
+    const decoded = decodeJwt(signed);
+    assert.equal(decoded.header.alg, 'HS256');
+    assert.equal(typeof decoded.payload.iat, 'number');
+    assert.deepEqual(Object.keys(decoded.payload), ['iat']);
+
+    const help = execFileSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8' });
+    for (const cmdName of ['run', 'load', 'drift', 'pkce', 'proto', 'explain', 'logs', 'plugins', 'tls']) {
+      assert.match(help, new RegExp(`\\b${cmdName}\\b`), `Expected "${cmdName}" in CLI --help output`);
+    }
+    assert.match(help, /--auth-token/);
+    assert.match(help, /--allow-process-env/);
+    assert.match(help, /--allow-host/);
+  });
+
+  it('keeps docs/playground.js valid & safe and keeps action.yml pinned & synchronized', () => {
+    const pgJs = readFileSync('docs/playground.js', 'utf8');
+    // Syntax validation without executing
+    assert.doesNotThrow(() => new Function(pgJs));
+    assert.doesNotMatch(pgJs, /\.innerHTML\s*=/, 'docs/playground.js must never assign innerHTML');
+    assert.doesNotMatch(pgJs, /\beval\s*\(/, 'docs/playground.js must never call eval()');
+
+    // Verify action.yml and docs/github-action/action.yml are pinned & identical
+    const rootAction = readFileSync('action.yml', 'utf8');
+    const docsAction = readFileSync('docs/github-action/action.yml', 'utf8');
+    assert.equal(rootAction, docsAction, 'action.yml and docs/github-action/action.yml must stay synchronized');
+    assert.doesNotMatch(rootAction, /default:\s*'latest'/);
   });
 });

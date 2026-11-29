@@ -68,10 +68,11 @@ try {
   console.log(`Discovered ${toolIds.length} studios in sidebar:`, toolIds.join(', '));
   assert.equal(toolIds.length, 18, `Expected 18 registered studios, got ${toolIds.length}`);
 
-  // 3. Visit every single studio and verify clean rendering + URL hash update
+  // 3. Visit every single studio and verify clean rendering + URL hash update (deterministic auto-waits)
   for (const id of toolIds) {
     await page.locator(`#navGroups .nav-item[data-tool="${id}"]`).click();
-    await page.waitForTimeout(180);
+    await page.waitForFunction((expectedHash) => window.location.hash === expectedHash, `#${id}`, { timeout: 5000 });
+    await page.locator('#workspace > *').first().waitFor({ state: 'attached', timeout: 5000 });
     const title = (await page.locator('#toolTitle').textContent())?.trim();
     const wsChildren = await page.locator('#workspace > *').count();
     const currentHash = await page.evaluate(() => window.location.hash);
@@ -85,16 +86,23 @@ try {
   await page.waitForSelector('#cmdBackdrop:not(.hidden)');
   await page.fill('#cmdInput', 'protobuf');
   await page.keyboard.press('Enter');
-  await page.waitForTimeout(150);
+  await page.waitForFunction(() => window.location.hash === '#contract-auth-proto', undefined, { timeout: 5000 });
   const protoHash = await page.evaluate(() => window.location.hash);
   assert.equal(protoHash, '#contract-auth-proto', `Command palette jump failed: ${protoHash}`);
 
   // 5. Verify Data Studio XML conversion works end-to-end in the browser
   await page.locator('#navGroups .nav-item[data-tool="data-studio"]').click();
-  await page.waitForTimeout(150);
+  await page.waitForFunction(() => window.location.hash === '#data-studio', undefined, { timeout: 5000 });
   await page.locator('#workspace select').nth(1).selectOption('xml');
   await page.keyboard.press('Control+Enter');
-  await page.waitForTimeout(250);
+  await page.waitForFunction(
+    () => {
+      const pre = document.querySelector('#workspace pre.code-box');
+      return Boolean(pre && pre.textContent && pre.textContent.includes('<?xml version="1.0"'));
+    },
+    undefined,
+    { timeout: 5000 },
+  );
   const xmlOut = (await page.locator('#workspace pre.code-box').first().textContent()) || '';
   assert.ok(xmlOut.includes('<?xml version="1.0"'), `Expected XML output from Ctrl+Enter, got: ${xmlOut.slice(0, 120)}`);
 

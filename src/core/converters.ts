@@ -1,4 +1,4 @@
-import { isDangerousKey, safeJsonParse, sanitizeObject } from './security.js';
+import { isDangerousKey, isProtoKey, safeDataJsonParse, sanitizeDataObject } from './security.js';
 
 export type DataFormat = 'json' | 'yaml' | 'toml' | 'csv' | 'xml' | 'query' | 'typescript' | 'jsonschema';
 
@@ -24,7 +24,7 @@ function parseYamlScalar(raw: string): unknown {
   }
   if ((s.startsWith('[') && s.endsWith(']')) || (s.startsWith('{') && s.endsWith('}'))) {
     try {
-      return safeJsonParse(s);
+      return safeDataJsonParse(s);
     } catch {
       if (s.startsWith('[') && s.endsWith(']')) {
         const inner = s.slice(1, -1).trim();
@@ -39,12 +39,12 @@ function parseYamlScalar(raw: string): unknown {
           const colonIdx = findUnquotedChar(pair, ':');
           if (colonIdx > 0) {
             const k = stripQuotes(pair.slice(0, colonIdx).trim());
-            if (isDangerousKey(k)) continue;
+            if (isProtoKey(k)) continue;
             const v = parseYamlScalar(pair.slice(colonIdx + 1));
             obj[k] = v;
           }
         }
-        return sanitizeObject(obj);
+        return sanitizeDataObject(obj);
       }
     }
   }
@@ -185,7 +185,7 @@ export function parseYaml(input: string): unknown {
           } else {
             firstVal = null;
           }
-          if (!isDangerousKey(k)) itemObj[k] = firstVal;
+          if (!isProtoKey(k)) itemObj[k] = firstVal;
           // Gather sibling keys belonging to this sequence item's object
           while (idx < lines.length && lines[idx]!.indent >= itemIndent) {
             const sub = lines[idx]!;
@@ -205,7 +205,7 @@ export function parseYaml(input: string): unknown {
             } else {
               parsedSubVal = null;
             }
-            if (!isDangerousKey(subKey)) itemObj[subKey] = parsedSubVal;
+            if (!isProtoKey(subKey)) itemObj[subKey] = parsedSubVal;
           }
           arr.push(itemObj);
         } else {
@@ -252,14 +252,14 @@ export function parseYaml(input: string): unknown {
       } else {
         parsedVal = null;
       }
-      if (!isDangerousKey(key)) {
+      if (!isProtoKey(key)) {
         obj[key] = parsedVal;
       }
     }
     return obj;
   }
 
-  return sanitizeObject(parseBlock(lines[0]!.indent));
+  return sanitizeDataObject(parseBlock(lines[0]!.indent));
 }
 
 function needsYamlQuotes(str: string): boolean {
@@ -340,12 +340,12 @@ function parseTomlValue(raw: string, depth = 0): unknown {
       const eq = findUnquotedChar(pair, '=');
       if (eq > 0) {
         const k = stripQuotes(pair.slice(0, eq).trim());
-        if (!isDangerousKey(k)) {
+        if (!isProtoKey(k)) {
           obj[k] = parseTomlValue(pair.slice(eq + 1), depth + 1);
         }
       }
     }
-    return sanitizeObject(obj);
+    return sanitizeDataObject(obj);
   }
   const numCandidate = s.replace(/_/g, '');
   if (/^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(numCandidate)) {
@@ -369,7 +369,7 @@ export function parseToml(input: string): Record<string, unknown> {
         .slice(2, -2)
         .split('.')
         .map((p) => stripQuotes(p.trim()));
-      if (pathParts.some(isDangerousKey)) {
+      if (pathParts.some(isProtoKey)) {
         ignoreCurrentTable = true;
         continue;
       }
@@ -394,7 +394,7 @@ export function parseToml(input: string): Record<string, unknown> {
         .slice(1, -1)
         .split('.')
         .map((p) => stripQuotes(p.trim()));
-      if (pathParts.some(isDangerousKey)) {
+      if (pathParts.some(isProtoKey)) {
         ignoreCurrentTable = true;
         continue;
       }
@@ -419,7 +419,7 @@ export function parseToml(input: string): Record<string, unknown> {
       .slice(0, eqIdx)
       .split('.')
       .map((p) => stripQuotes(p.trim()));
-    if (keyPath.some(isDangerousKey)) continue;
+    if (keyPath.some(isProtoKey)) continue;
     const val = parseTomlValue(line.slice(eqIdx + 1));
     let target = current;
     for (let i = 0; i < keyPath.length - 1; i++) {
@@ -430,7 +430,7 @@ export function parseToml(input: string): Record<string, unknown> {
     target[keyPath[keyPath.length - 1]!] = val;
   }
 
-  return sanitizeObject(root);
+  return sanitizeDataObject(root);
 }
 
 function formatTomlScalar(v: unknown): string {
@@ -530,14 +530,14 @@ export function parseCsv(input: string, delimiter = ','): Record<string, unknown
     const obj: Record<string, unknown> = Object.create(null);
     for (let c = 0; c < headers.length; c++) {
       const header = headers[c] || `col_${c}`;
-      if (isDangerousKey(header)) continue;
+      if (isProtoKey(header)) continue;
       const rawVal = currentRow[c] ?? '';
       if (rawVal === 'true') obj[header] = true;
       else if (rawVal === 'false') obj[header] = false;
       else if (rawVal !== '' && /^[+-]?\d+(\.\d+)?$/.test(rawVal)) obj[header] = Number(rawVal);
       else obj[header] = rawVal;
     }
-    records.push(sanitizeObject(obj));
+    records.push(sanitizeDataObject(obj));
   }
   return records;
 }
@@ -576,7 +576,7 @@ export function parseQueryString(input: string): Record<string, unknown> {
   const params = new URLSearchParams(cleaned);
   const out: Record<string, unknown> = Object.create(null);
   for (const [k, v] of params.entries()) {
-    if (isDangerousKey(k)) continue;
+    if (isProtoKey(k)) continue;
     if (k in out) {
       const existing = out[k];
       out[k] = Array.isArray(existing) ? [...existing, v] : [existing, v];
@@ -584,7 +584,7 @@ export function parseQueryString(input: string): Record<string, unknown> {
       out[k] = v;
     }
   }
-  return sanitizeObject(out);
+  return sanitizeDataObject(out);
 }
 
 export function stringifyQueryString(value: unknown): string {
@@ -778,7 +778,7 @@ export function parseXml(xmlInput: string): Record<string, unknown> {
       skipWs();
       if (src.startsWith('/>', pos)) {
         pos += 2;
-        return { name: tagName, value: hasAttrs ? sanitizeObject(attrs) : '' };
+        return { name: tagName, value: hasAttrs ? sanitizeDataObject(attrs) : '' };
       }
       if (src[pos] === '>') {
         pos++;
@@ -797,7 +797,7 @@ export function parseXml(xmlInput: string): Record<string, unknown> {
       if (pos >= src.length) throw new Error(`Unterminated attribute value for "${attrName}"`);
       const attrVal = decodeXmlEntities(src.slice(valStart, pos));
       pos++;
-      if (!isDangerousKey(attrName)) {
+      if (!isProtoKey(attrName)) {
         attrs[`@${attrName}`] = attrVal;
         hasAttrs = true;
       }
@@ -846,7 +846,7 @@ export function parseXml(xmlInput: string): Record<string, unknown> {
       }
     }
     for (const ch of children) {
-      if (isDangerousKey(ch.name)) continue;
+      if (isProtoKey(ch.name)) continue;
       if (Object.prototype.hasOwnProperty.call(nodeObj, ch.name)) {
         const existing = nodeObj[ch.name];
         if (Array.isArray(existing)) existing.push(ch.value);
@@ -858,12 +858,14 @@ export function parseXml(xmlInput: string): Record<string, unknown> {
     if (trimmedText) {
       nodeObj['#text'] = coerceXmlScalar(trimmedText);
     }
-    return { name: tagName, value: sanitizeObject(nodeObj) };
+    return { name: tagName, value: sanitizeDataObject(nodeObj) };
   }
 
   const root = parseElement(0);
-  if (isDangerousKey(root.name)) throw new Error(`Invalid XML root tag: ${root.name}`);
-  return sanitizeObject({ [root.name]: root.value }) as Record<string, unknown>;
+  if (isProtoKey(root.name)) throw new Error(`Invalid XML root tag: ${root.name}`);
+  const rootObj: Record<string, unknown> = Object.create(null);
+  rootObj[root.name] = root.value;
+  return sanitizeDataObject(rootObj);
 }
 
 function sanitizeXmlTagName(key: string): string {
@@ -955,7 +957,7 @@ export function convertData(
   let data: unknown;
   switch (from) {
     case 'json':
-      data = safeJsonParse(input);
+      data = safeDataJsonParse(input);
       break;
     case 'yaml':
       data = parseYaml(input);
@@ -1008,7 +1010,13 @@ function sortKeysDeep(val: unknown): unknown {
   if (val && typeof val === 'object') {
     const sorted: Record<string, unknown> = {};
     for (const k of Object.keys(val as Record<string, unknown>).sort()) {
-      sorted[k] = sortKeysDeep((val as Record<string, unknown>)[k]);
+      if (isProtoKey(k)) continue;
+      Object.defineProperty(sorted, k, {
+        value: sortKeysDeep((val as Record<string, unknown>)[k]),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return sorted;
   }

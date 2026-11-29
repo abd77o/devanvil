@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { checkOpenApiContractDrift } from './core/contract-drift.js';
 import { convertData, formatSql, type DataFormat } from './core/converters.js';
@@ -30,7 +31,7 @@ import { runPipeline, type PipelineOpId, type PipelineStep } from './core/pipeli
 import { testRegex } from './core/regex.js';
 import { formatRunReportAsJunitXml, runCollection } from './core/runner.js';
 import { analyzeEnvFile, formatSecretsAsSarif, scanDirectory, scanGitStaged, scanSecrets } from './core/secrets.js';
-import { safeJsonParse } from './core/security.js';
+import { isLoopbackBindHost, safeJsonParse } from './core/security.js';
 import { analyzeSqlExplain } from './core/sql-explain.js';
 import { inspectPemCertificates, inspectRemoteTls } from './core/tls.js';
 import { createDevAnvilServer, DEVANVIL_VERSION } from './server/app.js';
@@ -121,19 +122,34 @@ ${c.bold('COMMANDS')}
     --port, -p <port>           Port to listen on (default: 4321)
     --host, -H <host>           Bind host (default: 127.0.0.1; use 0.0.0.0 for Docker/LAN)
     --workspace, -w <file>      Persist collections, environments & mocks in Git-friendly JSON
+    --plugins-dir <dir>         Custom directory for sandboxed JS plugins
+    --auth-token <tok|auto>     Require Bearer / X-DevAnvil-Token on /api/* and POST /mcp
+    --allow-host <h1,h2>        Additional Host header(s) allowed by DNS-rebinding guard
     --allow-private-proxy       Allow API Studio proxy to target localhost/private IPs
+    --allow-process-env         Expose host process.env to HTTP {{env.*}} interpolation (off by default)
+    --env-allow <K1,K2>         Restrict HTTP {{env.*}} interpolation to listed env variable names
     --deny-iframe               Send X-Frame-Options: DENY & frame-ancestors 'none'
 
   ${c.cyan('mcp')}                           Start local MCP Server over stdio (Claude Code / Cursor / Windsurf)
+  ${c.cyan('run')} <workspace.json>          Run API Collection with chaining, assertions & JUnit XML (--env, --junit)
+  ${c.cyan('load')} <url>                    Concurrent HTTP load & latency benchmark (-c, -n, --max-p95, --max-error-rate)
+  ${c.cyan('drift')} <spec> <M> <path> <res> Verify HTTP response JSON against OpenAPI 3.x schema (--status)
+  ${c.cyan('pkce')} [--endpoint <url>]       Generate OAuth 2.1 PKCE (S256) verifier/challenge & authorize URL
+  ${c.cyan('proto')} <hex|base64> [--schema] Decode raw Protobuf wire-format payload with optional .proto schema
+  ${c.cyan('explain')} [plan.json]           Analyze PostgreSQL EXPLAIN JSON or SQLite query plan for bottlenecks
+  ${c.cyan('logs')} [logfile]                Analyze NDJSON/server logs (error fingerprinting, P95 latency, secrets)
+  ${c.cyan('plugins')} <list|scaffold|run>   Manage & run Worker+VM sandboxed local plugins (~/.devanvil/plugins)
+  ${c.cyan('tls')} <host[:port]|cert.pem>    Inspect live TLS certificate chain or local PEM certificates
   ${c.cyan('openapi')} <specFile> [--serve]  Parse OpenAPI 3.x/Swagger & optionally boot live Mock Server!
   ${c.cyan('import')} <postman|har|http> <f> Convert Postman v2.1, HAR 1.2, or .http into DevAnvil JSON
   ${c.cyan('scan')} [file|dir|text]          Scan file, stdin, OR full directory for leaked secrets
+    --staged                    Scan only git staged files (pre-commit gate)
     --redact                    Output safe redacted text (for file/stdin)
     --sarif                     Output SARIF 2.1.0 JSON for GitHub Code Scanning
   ${c.cyan('env')} <file> [--example f]      Validate .env file syntax, duplicates & .env.example drift
   ${c.cyan('tokens')} [file|text] [--compact] Estimate LLM tokens & cost across Claude/GPT/Gemini/Llama
   ${c.cyan('jwt')} <decode|sign|verify>      Inspect, audit, sign, or verify JWT tokens
-  ${c.cyan('convert')} --from <f> --to <t>   Convert JSON/YAML/TOML/CSV/Query -> JSON/YAML/TOML/CSV/TS/Schema
+  ${c.cyan('convert')} --from <f> --to <t>   Convert JSON/YAML/TOML/XML/CSV/Query -> JSON/YAML/TOML/XML/CSV/TS/Schema
   ${c.cyan('hash')} <algo> [text]            Compute SHA-256/512/BLAKE2b/HMAC (--secret <key>)
   ${c.cyan('aes')} <encrypt|decrypt>         Authenticated AES-256-GCM encryption (--key <passphrase>)
   ${c.cyan('encode')} <codec> [text]         Encode (base64, base64url, hex, url, html, gzip-base64, ...)
@@ -187,6 +203,35 @@ async function main(): Promise<void> {
     const port = Number(flags.port ?? flags.p ?? process.env.PORT ?? 4321);
     const host = String(flags.host ?? flags.H ?? process.env.HOST ?? '127.0.0.1');
     const allowPrivateProxy = Boolean(flags['allow-private-proxy'] || process.env.DEVANVIL_ALLOW_PRIVATE_PROXY === '1');
+    const rawEnvAllow =
+      typeof flags['env-allow'] === 'string'
+        ? flags['env-allow']
+        : process.env.DEVANVIL_ENV_ALLOW || '';
+    const allowedProcessEnvKeys = rawEnvAllow
+      ? rawEnvAllow.split(',').map((k) => k.trim()).filter(Boolean)
+      : undefined;
+    const allowProcessEnv = Boolean(
+      flags['allow-process-env'] ||
+        process.env.DEVANVIL_ALLOW_PROCESS_ENV === '1' ||
+        (allowedProcessEnvKeys && allowedProcessEnvKeys.length > 0),
+    );
+    const rawAllowHosts =
+      typeof flags['allow-host'] === 'string'
+        ? flags['allow-host']
+        : process.env.DEVANVIL_ALLOW_HOSTS || '';
+    const allowedHosts = rawAllowHosts
+      ? rawAllowHosts.split(',').map((h) => h.trim()).filter(Boolean)
+      : undefined;
+    const rawAuthToken =
+      typeof flags['auth-token'] === 'string'
+        ? flags['auth-token']
+        : flags['auth-token'] === true
+          ? 'auto'
+          : process.env.DEVANVIL_AUTH_TOKEN || '';
+    const authToken =
+      rawAuthToken.trim().toLowerCase() === 'auto'
+        ? randomBytes(24).toString('hex')
+        : rawAuthToken.trim() || undefined;
     const denyIframe = Boolean(flags['deny-iframe']);
     const workspaceFile =
       typeof (flags.workspace ?? flags.w) === 'string'
@@ -201,7 +246,18 @@ async function main(): Promise<void> {
       throw new Error(`Invalid port: ${port}`);
     }
 
-    const app = createDevAnvilServer({ host, port, allowPrivateProxy, denyIframe, workspaceFile, pluginsDir });
+    const app = createDevAnvilServer({
+      host,
+      port,
+      allowPrivateProxy,
+      allowProcessEnv,
+      allowedProcessEnvKeys,
+      allowedHosts,
+      authToken,
+      denyIframe,
+      workspaceFile,
+      pluginsDir,
+    });
     const info = await app.start();
 
     console.log('');
@@ -216,6 +272,22 @@ async function main(): Promise<void> {
     console.log(
       `  ${c.bold('SSRF Guard:')}    ${allowPrivateProxy ? c.amber('PERMISSIVE (--allow-private-proxy)') : c.green('STRICT (private IPs blocked)')}`,
     );
+    console.log(
+      `  ${c.bold('HTTP Env Vars:')} ${allowProcessEnv ? c.amber(allowedProcessEnvKeys ? `ALLOWLIST (${allowedProcessEnvKeys.join(', ')})` : 'ENABLED (--allow-process-env)') : c.green('ISOLATED (disabled on HTTP routes)')}`,
+    );
+    if (authToken) {
+      console.log(`  ${c.bold('Auth Token:')}    ${c.green('ENABLED')} (Bearer / X-DevAnvil-Token)`);
+      if (rawAuthToken.trim().toLowerCase() === 'auto') {
+        console.log(`  ${c.bold('Generated Key:')} ${c.amber(authToken)}`);
+      }
+    } else if (!isLoopbackBindHost(host)) {
+      console.log(
+        `  ${c.bold(c.amber('WARNING:'))}       Bound to non-loopback host (${host}) WITHOUT --auth-token.`,
+      );
+      console.log(
+        `                 ${c.dim('Set --auth-token auto (or DEVANVIL_AUTH_TOKEN) before exposing on LAN/Docker.')}`,
+      );
+    }
     console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies · 18 studios')}`);
     console.log('');
 
@@ -518,7 +590,7 @@ async function main(): Promise<void> {
       return;
     }
     if (sub === 'sign') {
-      const payloadRaw = positionals[2] ?? stdin.trim() ?? '{}';
+      const payloadRaw = positionals[2] || stdin.trim() || '{}';
       const secret = String(flags.secret ?? flags.s ?? '');
       const alg = String(flags.alg ?? 'HS256') as JwtAlgorithm;
       const exp = flags.exp ? Number(flags.exp) : undefined;

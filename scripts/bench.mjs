@@ -63,6 +63,7 @@ paths:
                     type: string
                     format: email
 `;
+// devanvil-ignore-next-line (intentional synthetic benchmark fixture for secret scanner)
 const sampleSecretLog = `INFO boot ok\nAWS_KEY=AKIAIOSFODNN7EXAMPLE\nDB=postgres://admin:supersecret99@db.internal:5432/app\nEND`;
 const samplePrompt = 'DevAnvil is a zero-dependency local-first developer studio. '.repeat(200);
 

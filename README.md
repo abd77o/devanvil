@@ -221,7 +221,7 @@ devanvil plugins run my-tool "hello\nworld"
 # 7. Inspect SSL/TLS certificates (live domain OR local .pem file)
 devanvil tls example.com
 
-# 8. Run DevAnvil as a zero-dependency MCP Server (14 tools) for Claude Code / Cursor / Windsurf
+# 8. Run DevAnvil as a zero-dependency MCP Server (16 tools) for Claude Code / Cursor / Windsurf
 devanvil mcp
 
 # 9. Scan Git staged changes (pre-commit) or full repo -> SARIF 2.1.0
@@ -249,13 +249,14 @@ See [docs/architecture.md](docs/architecture.md) for full details.
 
 ## Security by Design
 
-Verified continuously by our dedicated adversarial security & integration test suite (`tests/` — **50/50 tests passing**). Full threat model in [SECURITY.md](SECURITY.md).
+Verified continuously by our dedicated adversarial security & integration test suite (`tests/` — **74/74 tests passing**). Full threat model & authentication guide in [SECURITY.md](SECURITY.md).
 
 - **Zero Runtime Dependencies (`"dependencies": {}`)**: `npm audit` reports **0 vulnerabilities** and zero transitive supply-chain surface.
-- **SSRF & DNS-Rebinding Guard**: Blocks loopback, RFC1918, `169.254.169.254` (Cloud IMDS), CGNAT, NAT64, IPv4-mapped IPv6, and non-HTTP schemes by default; pins validated IPs on sockets; strips `Authorization`/`Cookie` on cross-origin redirects.
+- **Loopback-First, DNS-Rebinding & Optional Token Auth**: Binds `127.0.0.1` by default, enforces a strict `Host` allowlist (`--allow-host`) and `Origin` guard across all `/api/*` and `/mcp` routes (including `GET`), isolates host `process.env` from HTTP `{{env.*}}` interpolation by default (`--allow-process-env` / `--env-allow`), and supports constant-time Bearer / `X-DevAnvil-Token` auth (`--auth-token auto` / `DEVANVIL_AUTH_TOKEN`) for LAN or Docker deployments.
+- **SSRF & Socket IP-Pinning Guard**: Blocks loopback, RFC1918, `169.254.169.254` (Cloud IMDS), CGNAT, NAT64, IPv4-mapped IPv6, and non-HTTP schemes by default; pins validated IPs on sockets; strips `Authorization`/`Cookie` on cross-origin redirects.
 - **Strict CSP & Zero `innerHTML`**: Served with `default-src 'self'; script-src 'self'; object-src 'none'` — zero inline scripts, zero external CDNs, zero unsafe DOM sinks.
-- **Prototype Pollution & Circular `$ref` Defense**: Null-prototype parsers across JSON, YAML, TOML, CSV, QueryString, JSONPath, OpenAPI & `.env`.
-- **ReDoS, Zip-Bomb & Slowloris Guards**: Every built-in secret regex is verified ReDoS-safe; user regex runs inside an isolated `node:vm` 250ms sandbox; decompression capped at 10 MB; strict HTTP timeouts (`headersTimeout`, `requestTimeout`, `maxHeadersCount`).
+- **Prototype Pollution & Circular `$ref` Defense**: Null-prototype parsers across API/config/OpenAPI/`.env` inputs; data converters block `__proto__` while safely preserving legitimate `constructor`/`prototype` own keys.
+- **ReDoS, Zip-Bomb, Slowloris & Recorder Redaction**: Every built-in secret regex is verified ReDoS-safe; user regex runs inside an isolated `node:vm` 250ms sandbox; decompression capped at 10 MB; strict HTTP timeouts; Traffic Recorder truncates & scrubs secrets in both request and response bodies.
 
 ---
 

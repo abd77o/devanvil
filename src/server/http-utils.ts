@@ -25,12 +25,34 @@ export interface RouteContext {
   bindHost: string;
   startedAt: number;
   allowPrivateProxy: boolean;
+  allowProcessEnv: boolean;
+  allowedProcessEnvKeys?: string[];
   denyIframe: boolean;
   mockStore: MockStore;
   webhookStore: WebhookStore;
   workspaceStore: WorkspaceStore;
   pluginLoader: PluginLoader;
   recorderStore: RecorderStore;
+}
+
+/**
+ * Returns the host `process.env` subset exposed to HTTP-triggered template interpolation.
+ * Disabled by default (`{}`) so local browser tabs or LAN peers cannot exfiltrate host
+ * environment variables (AWS keys, GH tokens, etc.) via `{{env.*}}`.
+ * Enable explicitly via `--allow-process-env` (optionally scoped by `DEVANVIL_ENV_ALLOW`).
+ */
+export function resolveHttpProcessEnv(ctx: RouteContext): Record<string, string | undefined> {
+  if (!ctx.allowProcessEnv) return {};
+  if (ctx.allowedProcessEnvKeys && ctx.allowedProcessEnvKeys.length > 0) {
+    const out: Record<string, string | undefined> = Object.create(null);
+    for (const key of ctx.allowedProcessEnvKeys) {
+      if (key && !isDangerousKey(key) && Object.prototype.hasOwnProperty.call(process.env, key)) {
+        out[key] = process.env[key];
+      }
+    }
+    return out;
+  }
+  return process.env;
 }
 
 export function asString(val: unknown, fallback = ''): string {
