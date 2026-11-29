@@ -7,9 +7,11 @@
 <br />
 
 [![Live Playground](https://img.shields.io/badge/Live_Playground-Try_in_Browser-f59e0b?style=for-the-badge)](https://abd77o.github.io/devanvil/)
+[![npm](https://img.shields.io/npm/v/devanvil?style=for-the-badge&color=cb3837&label=npm)](https://www.npmjs.com/package/devanvil)
 [![GitHub Release](https://img.shields.io/github/v/release/abd77o/devanvil?style=for-the-badge&color=10b981)](https://github.com/abd77o/devanvil/releases)
 [![Zero Runtime Deps](https://img.shields.io/badge/Runtime_Deps-0-10b981?style=for-the-badge)](package.json)
 
+[![CI](https://github.com/abd77o/devanvil/actions/workflows/ci.yml/badge.svg)](https://github.com/abd77o/devanvil/actions/workflows/ci.yml)
 [![Node.js 20+](https://img.shields.io/badge/node-%3E%3D20.0.0-339933?style=flat-square)](https://nodejs.org)
 [![TypeScript Strict](https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square)](tsconfig.json)
 [![Tests Passing](https://img.shields.io/badge/tests-50%2F50%20passing-10b981?style=flat-square)](tests/)
@@ -36,20 +38,20 @@ Developers routinely juggle 15+ browser tabs and heavy Electron apps for JWT ins
 
 Static browser toolkits cannot bypass CORS, cannot run a real HTTP Mock server, cannot stream live Webhooks over SSE, and cannot act as CI gates. **DevAnvil solves all of it with `0` runtime npm dependencies.**
 
-| Capability | **DevAnvil v2.0** | Static Dev-Tool Sites | CyberChef | Cloud API Clients |
+| Capability | **DevAnvil v2.1** | Static Dev-Tool Sites | CyberChef | Cloud API Clients |
 | :--- | :---: | :---: | :---: | :---: |
 | **Zero runtime npm dependencies** | **Yes (`0`)** | No | No | No |
 | **100% Offline & Zero Telemetry** | **Yes** | Varies | Yes | No (cloud/login) |
-| **Built-In AI Agent MCP Server (14 Tools)** | **Yes (`devanvil mcp`)** | No | No | No |
-| **HTTP Load Benchmarker (RPS + P95/P99 + Histogram)** | **Yes (`devanvil load`)** | No | No | Paid / Separate |
+| **Built-In AI Agent MCP Server (16 Tools)** | **Yes (`devanvil mcp`)** | No | No | No |
+| **OpenAPI Contract Drift + Traffic Recorder** | **Yes (`devanvil drift`)** | No | No | Paid / Separate |
+| **OAuth 2.0/OIDC PKCE + Protobuf Wire Decoder** | **Yes (`pkce` / `proto`)** | No | No | No |
+| **HTTP Load Benchmarker (RPS + P95/P99 + CI Gates)** | **Yes (`devanvil load`)** | No | No | Paid / Separate |
 | **SQL EXPLAIN ANALYZE Visualizer (Postgres & SQLite)** | **Yes (`devanvil explain`)** | No | No | No |
 | **Structured Log Analyzer & Error Fingerprinting** | **Yes (`devanvil logs`)** | No | No | No |
-| **Zero-Trust VM Local Plugin API (`~/.devanvil/plugins`)** | **Yes (500ms Sandbox)** | No | No | Unsafe / None |
+| **Zero-Trust Worker+VM Local Plugin API** | **Yes (48MB/500ms)** | No | No | Unsafe / None |
 | **Git-Native `devanvil.json` + `{{env.VAR}}` + `.anvil` AES-256** | **Yes (`--workspace`)** | No | No | Cloud / Paid |
 | **CLI Collection Runner + Request Chaining + JUnit XML** | **Yes (`devanvil run`)** | No | No | Heavy (Newman) |
 | **TLS/X.509 Inspector + GraphQL + RFC 6455 WebSocket** | **Yes (Zero Deps)** | No | No | Partial |
-| **Postman v2.1 / HAR 1.2 / `.http` Importer** | **Yes (+ Live Mocks)** | No | No | Partial |
-| **OpenAPI 3.x / Swagger -> Instant Mock Server** | **Yes (1-Click + CLI)** | No | No | Paid / Heavy |
 | **Full-Repo & `--staged` Secret Scanner + SARIF + `.devanvilignore`** | **Yes (Web + CI Gate)** | No | No | No |
 | **SSRF + DNS-Pinning + Strict CSP + Slowloris Defense** | **Yes** | N/A | N/A | Varies |
 
@@ -57,39 +59,36 @@ Static browser toolkits cannot bypass CORS, cannot run a real HTTP Mock server, 
 
 ## 30-Second Quickstart
 
-### Option 1: Try Instantly in Your Browser (Zero Install)
+### Option 1: Instant Run via `npx` or Global `npm` (Node.js 20+)
+```bash
+npx devanvil serve
+# or install globally:
+npm install -g devanvil && devanvil serve
+```
+
+### Option 2: Homebrew (macOS / Linux)
+```bash
+brew install abd77o/tap/devanvil
+devanvil serve
+```
+
+### Option 3: Try Instantly in Your Browser (Zero Install)
 👉 **[Open DevAnvil Live Playground](https://abd77o.github.io/devanvil/)** — 100% client-side, zero network calls, zero login.
 
-### Option 2: 1-Line Install (Linux / macOS — Node.js 20+)
-
+### Option 4: 1-Line Installer or Docker (`read_only` + `cap_drop: ALL`)
 ```bash
 curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/main/install.sh | bash
-devanvil serve
+# or Docker:
+git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d
 ```
 
-<details>
-<summary>Windows PowerShell 1-Line Install</summary>
-
-```powershell
-irm https://raw.githubusercontent.com/abd77o/devanvil/main/install.ps1 | iex
-devanvil serve
-```
-</details>
-
-### Option 3: Hardened Docker Compose (`read_only` + `cap_drop: ALL`)
-
-```bash
-git clone https://github.com/abd77o/devanvil.git && cd devanvil
-docker compose up -d
-```
-
-Open **`http://127.0.0.1:4321`** — press **`⌘K`** (macOS) or **`Ctrl+K`** (Windows/Linux) to jump across all 17 studios. Want Git-native persistence for your team's Collections, Environments & Mock routes? Run `devanvil serve --workspace ./devanvil.json` (use `{{env.SECRET}}` or gitignored `devanvil.local.json` to keep secrets out of Git!).
+Open **`http://127.0.0.1:4321`** — press **`⌘K`** (macOS) or **`Ctrl+K`** (Windows/Linux) to jump across all **18 studios**. Want Git-native persistence for your team's Collections, Environments & Mock routes? Run `devanvil serve --workspace ./devanvil.json` (use `{{env.SECRET}}` or gitignored `devanvil.local.json` to keep secrets out of Git!).
 
 ---
 
 ## AI Agent MCP Server
 
-Give **Claude Code**, **Claude Desktop**, **Cursor**, or **Windsurf** **14 blazing-fast offline tools** (Secret Scanner + SARIF, `.env` Drift Validator, OpenAPI -> Mock, JWT Audit, X.509 Certificate Inspector, SQL EXPLAIN Analyzer, Log Fingerprinting, ReDoS-safe Regex VM, Data Converter, Semantic JSON Diff, LLM Token Estimator, UUIDv7/ULID Generator, and Cron Explainer) with **zero dependencies**:
+Give **Claude Code**, **Claude Desktop**, **Cursor**, or **Windsurf** **16 blazing-fast offline tools** (Secret Scanner + SARIF, `.env` Drift Validator, OpenAPI -> Mock, **OpenAPI Contract Drift Detector**, **Protobuf Wire Decoder**, JWT Audit, X.509 Certificate Inspector, SQL EXPLAIN Analyzer, Log Fingerprinting, ReDoS-safe Regex VM, Data Converter, Semantic JSON Diff, LLM Token Estimator, UUIDv7/ULID Generator, and Cron Explainer) with **zero dependencies**:
 
 ```bash
 # Claude Code (1-line setup)

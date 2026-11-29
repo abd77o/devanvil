@@ -1,4 +1,3 @@
-# Copy this file to `.github/workflows/ci.yml` to enable automated CI on every push & PR.
 name: DevAnvil CI
 
 on:
@@ -35,9 +34,9 @@ jobs:
       - name: Install devDependencies (TypeScript only)
         run: npm ci
 
-      - name: Syntax check Studio UI & Playground JS
+      - name: Syntax check Studio UI, Playground & Scripts
         run: |
-          for f in src/ui/*.js docs/playground.js; do node --check "$f"; done
+          for f in src/ui/*.js docs/playground.js scripts/*.mjs examples/*.mjs; do node --check "$f"; done
 
       - name: Strict TypeScript typecheck
         run: npm run typecheck

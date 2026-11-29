@@ -1,0 +1,58 @@
+name: DevAnvil CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20, 22]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Verify zero runtime dependencies
+        run: |
+          node -e "const p = require('./package.json'); if (Object.keys(p.dependencies || {}).length !== 0) { console.error('Runtime dependencies detected!'); process.exit(1); }"
+
+      - name: Install devDependencies (TypeScript only)
+        run: npm ci
+
+      - name: Syntax check Studio UI, Playground & Scripts
+        run: |
+          for f in src/ui/*.js docs/playground.js scripts/*.mjs examples/*.mjs; do node --check "$f"; done
+
+      - name: Strict TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Run full unit, adversarial security, server & CLI test suite
+        run: npm test
+
+      - name: Dogfood DevAnvil Repo Secret Scanner (SARIF 2.1.0)
+        run: node dist/cli.js scan . --sarif > devanvil-secrets.sarif
+
+      - name: Verify Standalone SEA bundle build
+        if: matrix.node-version == 20
+        run: npm run build:sea && node sea-build/devanvil-bundle.cjs --version
+
+      - name: Verify npm tarball packaging
+        run: npm pack --dry-run

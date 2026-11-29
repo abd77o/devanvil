@@ -25,24 +25,28 @@
 
 ## جرّب فورًا في 10 ثوانٍ
 
-### 1. تجربة فورية في المتصفح (بدون تثبيت)
+### 1. التشغيل الفوري عبر `npx` / `npm` أو `Homebrew` (الأسرع — Node.js 20+)
+
+```bash
+npx devanvil serve
+# أو التثبيت العالمي:
+npm install -g devanvil && devanvil serve
+# أو على macOS / Linux عبر Homebrew:
+brew install abd77o/tap/devanvil && devanvil serve
+```
+
+### 2. تجربة فورية في المتصفح (بدون تثبيت)
 👉 **[افتح DevAnvil Live Playground](https://abd77o.github.io/devanvil/)** — يعمل بالكامل داخل متصفحك بدون إرسال أي بيانات للإنترنت.
 
-### 2. التثبيت المحلي بسطر واحد (Linux / macOS — Node.js 20+)
+### 3. التثبيت المحلي بسطر واحد أو عبر Docker المُحصّن
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/main/install.sh | bash
-devanvil serve
+# أو Docker:
+git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d
 ```
 
-### 3. التشغيل عبر Docker Compose المُحصّن
-
-```bash
-git clone https://github.com/abd77o/devanvil.git && cd devanvil
-docker compose up -d
-```
-
-ثم افتح **`http://127.0.0.1:4321`** واضغط **`⌘K`** أو **`Ctrl+K`** للتنقل الفوري بين الاستوديوهات.
+ثم افتح **`http://127.0.0.1:4321`** واضغط **`⌘K`** أو **`Ctrl+K`** للتنقل الفوري بين الـ **18 استوديو**.
 
 ---
 

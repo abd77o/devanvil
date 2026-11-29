@@ -1,0 +1,96 @@
+name: DevAnvil Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+jobs:
+  verify-and-npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          registry-url: 'https://registry.npmjs.org'
+
+      - run: npm ci
+      - run: npm run typecheck && npm test
+
+      - name: Publish to npm (when NPM_TOKEN secret is configured)
+        if: env.NPM_TOKEN != ''
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
+
+      - name: Build & Push Docker image to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker Build & Push
+        run: |
+          IMAGE="ghcr.io/${{ github.repository_owner }}/devanvil"
+          TAG="${GITHUB_REF_NAME#v}"
+          docker build -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:latest"
+
+  build-sea-binaries:
+    needs: verify-and-npm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: devanvil-linux-x64
+            ext: ''
+            postject_extra: ''
+          - os: macos-latest
+            artifact: devanvil-macos-arm64
+            ext: ''
+            postject_extra: '--macho-segment-name NODE_SEA'
+          - os: windows-latest
+            artifact: devanvil-win-x64.exe
+            ext: '.exe'
+            postject_extra: ''
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - run: npm ci
+      - run: npm run build:sea
+
+      - name: Inject SEA blob into standalone executable
+        shell: bash
+        run: |
+          BIN="sea-build/devanvil${{ matrix.ext }}"
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            codesign --remove-signature "$BIN"
+          fi
+          npx --yes postject "$BIN" NODE_SEA_BLOB sea-build/devanvil-sea.blob \
+            --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 ${{ matrix.postject_extra }} # devanvil-ignore
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            codesign --sign - "$BIN"
+          fi
+          chmod +x "$BIN" || true
+          "./$BIN" --version
+          cp "$BIN" "sea-build/${{ matrix.artifact }}"
+
+      - name: Upload standalone binary to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: sea-build/${{ matrix.artifact }}
