@@ -638,7 +638,7 @@ export function scanGitStaged(
  */
 export function formatSecretsAsSarif(
   findings: DirectorySecretFinding[],
-  toolVersion = '2.1.1',
+  toolVersion = '2.1.2',
 ): Record<string, unknown> {
   const rulesMap = new Map<string, { id: string; name: string; severity: string }>();
   for (const r of SECRET_RULES) {

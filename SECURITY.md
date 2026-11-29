@@ -6,8 +6,8 @@ DevAnvil is designed from day one for developers handling sensitive payloads (JW
 
 | Version   | Supported |
 | --------- | --------- |
-| `>= 2.1.1` | Yes (current hardened release) |
-| `<= 2.1.0` | Deprecated — please upgrade to `v2.1.1+` for SSRF, CSP, sandbox & parser security fixes |
+| `>= 2.1.2` | Yes (current hardened release) |
+| `<= 2.1.1` | Deprecated — please upgrade to `v2.1.2+` for HTTP env isolation, DNS-rebinding Host guard, optional token auth & audit fixes |
 
 ## Authentication & Exposure Model
 

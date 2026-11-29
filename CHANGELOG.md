@@ -2,6 +2,23 @@
 
 All notable changes to **DevAnvil** are documented in this file.
 
+## [2.1.2] - 2026-11-29
+
+### Security Hardening
+- **HTTP `process.env` Isolation by Default** (`src/server/http-utils.ts`, `routes/network-routes.ts`, `routes/workspace-routes.ts`, `cli.ts`): Disabled host `process.env` interpolation for `{{env.*}}` on all HTTP routes (`/api/proxy`, `/api/proxy/sse`, `/api/proxy/ws`, `/api/graphql`, `/api/load-test`, `/api/workspace/run`) by default. Added explicit opt-in via `--allow-process-env` and optional key allowlist `--env-allow K1,K2` (`DEVANVIL_ENV_ALLOW`). Local CLI `devanvil run` retains host `process.env` access.
+- **DNS-Rebinding `Host` Allowlist & Expanded Origin Guard** (`src/core/security.ts`, `src/server/app.ts`): Enforced strict `Host` header validation (`isHostAllowed` / `--allow-host`) on loopback binds across all `/api/*` and `/mcp` routes (including `GET /api/workspace`, `GET /api/recorder`, `GET /api/plugins`), and extended `Origin` checking to sensitive `GET` routes.
+- **Optional Constant-Time Token Authentication** (`src/server/app.ts`, `src/cli.ts`, `src/ui/app.js`, `Dockerfile`): Added `--auth-token <token|auto>` / `DEVANVIL_AUTH_TOKEN` protecting `/api/*` (including plugin write/run endpoints) and `POST /mcp` via `Authorization: Bearer` or `X-DevAnvil-Token` using SHA-256 + `crypto.timingSafeEqual`. Emits a clear startup warning when binding non-loopback (`0.0.0.0`) without an auth token.
+- **Traffic Recorder Body Truncation & Secret Redaction** (`src/server/recorder-store.ts`): Bounded `requestBody` to `128 KB` (matching `responseBody`) and applied pattern-based + JSON-field secret redaction to both `requestBody` and `responseBody`.
+
+### Fixed & Improved
+- **Data Converter Key Fidelity** (`src/core/security.ts`, `src/core/converters.ts`): Preserved legitimate `constructor` and `prototype` own-data keys via `Object.defineProperty` across JSON/YAML/TOML/CSV/XML/Query conversions while continuing to block `__proto__` prototype pollution.
+- **Non-Mutating `WorkspaceStore` Loads** (`src/server/workspace-store.ts`): Stopped `loadFromDisk()` from writing back on startup (supports read-only `devanvil.json` files cleanly) and preserved unknown custom top-level fields (e.g. `$schema`) across saves.
+- **6-Field Cron Descriptions** (`src/core/cron.ts`): Fixed `describeCron()` to describe the seconds field accurately (e.g. `*/5 * * * * *` -> `"Every 5 seconds"`).
+- **CLI `jwt sign` Empty Payload & Complete `--help`** (`src/cli.ts`): Fixed `devanvil jwt sign --secret <key>` without a payload argument and added all 9 missing commands (`run`, `load`, `drift`, `pkce`, `proto`, `explain`, `logs`, `plugins`, `tls`) plus security flags to `--help`.
+- **Clean SSE `503` Capacity Check** (`src/server/webhook-store.ts`, `routes/network-routes.ts`): Checked `webhookStore.canSubscribe()` before `res.writeHead(200)` to return clean HTTP `503` JSON when `MAX_SSE_CLIENTS` is reached.
+- **CI, Action, Scanning & DX**: Narrowed `.devanvilignore` using inline `devanvil-ignore-next-line` so 100% of `src/`, `scripts/`, and `docs/` are secret-scanned; pinned `action.yml` default version and added quote-safe `extra-args` parsing; replaced `waitForTimeout` sleeps in `scripts/e2e-ui.mjs` with deterministic Playwright waits; enabled `"sourceMap": true` + `"inlineSources": true` in `tsconfig.json`; updated `README.md`, `README.ar.md`, `SECURITY.md`, and `CONTRIBUTING.md`.
+- **Verification**: **74 / 74 tests passing** across 15 suites, `0` runtime dependencies, clean SARIF scan across 101 files, Glama MCP Quality Score **A**.
+
 ## [2.1.1] - 2026-11-28
 
 ### Security & Stability Hardening (Two-Pass Full Line-by-Line Audit)

@@ -24,7 +24,7 @@ import { handleWorkspaceAndPluginRoutes } from './routes/workspace-routes.js';
 import { WebhookStore } from './webhook-store.js';
 import { WorkspaceStore } from './workspace-store.js';
 
-export const DEVANVIL_VERSION = '2.1.1';
+export const DEVANVIL_VERSION = '2.1.2';
 
 export interface DevAnvilServerOptions {
   host?: string;

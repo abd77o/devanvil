@@ -36,7 +36,7 @@ export interface JsonRpcResponse {
 }
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
-export const MCP_SERVER_VERSION = '2.1.1';
+export const MCP_SERVER_VERSION = '2.1.2';
 
 export const MCP_TOOLS: McpToolDefinition[] = [
   {
