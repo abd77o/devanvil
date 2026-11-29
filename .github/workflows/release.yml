@@ -43,7 +43,7 @@ jobs:
           echo "Releasing tag=${TAG} version=${VER}"
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22 (supports npm OIDC Trusted Publishing)
         uses: actions/setup-node@v4
@@ -112,7 +112,7 @@ jobs:
             postject_extra: ''
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4
         with:
