@@ -236,18 +236,22 @@
       const httpList = h('div', { class: 'stack', style: { maxHeight: '260px', overflowY: 'auto' } });
 
       async function loadHttpStatuses() {
-        const res = await api(`/api/utils/http-statuses?q=${encodeURIComponent(httpQuery.value)}`);
-        httpList.textContent = '';
-        for (const s of res.statuses) {
-          const cls = s.code < 200 ? 'badge-info' : s.code < 300 ? 'badge-ok' : s.code < 400 ? 'badge-warn' : 'badge-err';
-          httpList.appendChild(
-            h(
-              'div',
-              { class: 'list-item' },
-              h('div', { class: 'row' }, h('span', { class: `badge ${cls}` }, String(s.code)), h('strong', {}, s.title)),
-              h('div', { style: { fontSize: '12px', color: 'var(--text-muted)' } }, s.description),
-            ),
-          );
+        try {
+          const res = await api(`/api/utils/http-statuses?q=${encodeURIComponent(httpQuery.value)}`);
+          httpList.textContent = '';
+          for (const s of res.statuses) {
+            const cls = s.code < 200 ? 'badge-info' : s.code < 300 ? 'badge-ok' : s.code < 400 ? 'badge-warn' : 'badge-err';
+            httpList.appendChild(
+              h(
+                'div',
+                { class: 'list-item' },
+                h('div', { class: 'row' }, h('span', { class: `badge ${cls}` }, String(s.code)), h('strong', {}, s.title)),
+                h('div', { style: { fontSize: '12px', color: 'var(--text-muted)' } }, s.description),
+              ),
+            );
+          }
+        } catch (err) {
+          toast(err.message, 'err');
         }
       }
 

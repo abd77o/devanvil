@@ -26,16 +26,21 @@ try {
   Write-Host "Downloading standalone Windows binary ($Asset) — no Node.js required..." -ForegroundColor Cyan
   Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/$Asset" -OutFile $BinTmp
 
-  try {
-    Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/$Asset.sha256" -OutFile $ShaTmp
+  if ($env:DEVANVIL_SKIP_SHA256 -ne "1") {
+    try {
+      Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/$Asset.sha256" -OutFile $ShaTmp
+    } catch {
+      throw "SHA-256 verification failed: unable to download $Asset.sha256 ($($_.Exception.Message))"
+    }
     $Expected = ((Get-Content -Raw $ShaTmp).Trim() -split '\s+')[0].ToLowerInvariant()
+    if ($Expected -notmatch '^[a-f0-9]{64}$') {
+      throw "SHA-256 verification failed: malformed checksum file for $Asset"
+    }
     $Actual = (Get-FileHash -Algorithm SHA256 -Path $BinTmp).Hash.ToLowerInvariant()
-    if ($Expected -and $Expected -ne $Actual) {
+    if ($Expected -ne $Actual) {
       throw "SHA-256 verification failed! Expected $Expected, got $Actual"
     }
     Write-Host "SHA-256 verified: $Actual" -ForegroundColor Green
-  } catch {
-    if ($_.Exception.Message -like "SHA-256 verification failed*") { throw }
   }
 
   New-Item -ItemType Directory -Force -Path $BinDir | Out-Null

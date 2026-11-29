@@ -163,9 +163,13 @@
                   type: 'button',
                   class: 'btn btn-xs btn-primary',
                   onClick: async () => {
-                    const res = await api('/api/recorder/export', { body: { mode: 'openapi' } });
-                    recOut.textContent = JSON.stringify(res.spec, null, 2);
-                    await copyText(recOut.textContent, 'Inferred OpenAPI 3.0.3 copied to clipboard!');
+                    try {
+                      const res = await api('/api/recorder/export', { body: { mode: 'openapi' } });
+                      recOut.textContent = JSON.stringify(res.spec, null, 2);
+                      await copyText(recOut.textContent, 'Inferred OpenAPI 3.0.3 copied to clipboard!');
+                    } catch (err) {
+                      toast(err.message, 'err');
+                    }
                   },
                 },
                 'Infer OpenAPI 3.0',
@@ -176,8 +180,12 @@
                   type: 'button',
                   class: 'btn btn-xs',
                   onClick: async () => {
-                    const res = await api('/api/recorder/export', { body: { mode: 'mocks' } });
-                    toast(`Mounted ${res.mountedCount} recorded route(s) at /mock/*`, 'ok');
+                    try {
+                      const res = await api('/api/recorder/export', { body: { mode: 'mocks' } });
+                      toast(`Mounted ${res.mountedCount} recorded route(s) at /mock/*`, 'ok');
+                    } catch (err) {
+                      toast(err.message, 'err');
+                    }
                   },
                 },
                 'Mount as Mocks',
@@ -188,8 +196,12 @@
                   type: 'button',
                   class: 'btn btn-xs',
                   onClick: async () => {
-                    const res = await api('/api/recorder/export', { body: { mode: 'collection' } });
-                    toast(`Saved ${res.requestCount} recorded request(s) to Workspace Collection`, 'ok');
+                    try {
+                      const res = await api('/api/recorder/export', { body: { mode: 'collection' } });
+                      toast(`Saved ${res.requestCount} recorded request(s) to Workspace Collection`, 'ok');
+                    } catch (err) {
+                      toast(err.message, 'err');
+                    }
                   },
                 },
                 'Save Collection',
@@ -200,9 +212,13 @@
                   type: 'button',
                   class: 'btn btn-xs btn-ghost',
                   onClick: async () => {
-                    await api('/api/recorder', { method: 'DELETE' });
-                    recOut.textContent = 'Recorder cleared.';
-                    await refreshRecorder();
+                    try {
+                      await api('/api/recorder', { method: 'DELETE' });
+                      recOut.textContent = 'Recorder cleared.';
+                      await refreshRecorder();
+                    } catch (err) {
+                      toast(err.message, 'err');
+                    }
                   },
                 },
                 'Clear',

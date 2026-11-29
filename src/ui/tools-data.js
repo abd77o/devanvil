@@ -87,6 +87,9 @@
       const treeBox = h('div', { class: 'json-tree' });
 
       function buildTreeNode(keyLabel, val, jsonPath, depth, filter) {
+        if (depth > 16) {
+          return h('div', { class: 'tree-leaf' }, h('span', { class: 'tree-key' }, keyLabel), h('span', { class: 'tree-val' }, ': [Max tree depth reached]'));
+        }
         const isObj = val !== null && typeof val === 'object';
         if (!isObj) {
           const valStr = JSON.stringify(val);
@@ -139,8 +142,12 @@
       });
       const sqlOut = h('pre', { class: 'code-box' }, '');
       async function runSql() {
-        const res = await api('/api/sql/format', { body: { sql: sqlIn.value } });
-        sqlOut.textContent = res.formatted;
+        try {
+          const res = await api('/api/sql/format', { body: { sql: sqlIn.value } });
+          sqlOut.textContent = res.formatted;
+        } catch (err) {
+          toast(err.message, 'err');
+        }
       }
 
       const layout = h(
@@ -411,25 +418,29 @@
       }
 
       async function loadPresets() {
-        const { presets } = await api('/api/regex/presets');
-        presetRow.textContent = '';
-        for (const p of presets) {
-          presetRow.appendChild(
-            h(
-              'button',
-              {
-                type: 'button',
-                class: 'btn btn-ghost btn-xs',
-                onClick: () => {
-                  patternIn.value = p.pattern;
-                  flagsIn.value = p.flags;
-                  textIn.value = p.sample;
-                  void runRegex();
+        try {
+          const { presets } = await api('/api/regex/presets');
+          presetRow.textContent = '';
+          for (const p of presets) {
+            presetRow.appendChild(
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn-ghost btn-xs',
+                  onClick: () => {
+                    patternIn.value = p.pattern;
+                    flagsIn.value = p.flags;
+                    textIn.value = p.sample;
+                    void runRegex();
+                  },
                 },
-              },
-              p.name,
-            ),
-          );
+                p.name,
+              ),
+            );
+          }
+        } catch (err) {
+          toast(err.message, 'err');
         }
       }
 
@@ -597,14 +608,18 @@
       }
 
       async function initOps() {
-        const { operations } = await api('/api/pipeline/ops');
-        opsCatalog = operations;
-        opSelect.textContent = '';
-        for (const op of operations) {
-          opSelect.appendChild(h('option', { value: op.id }, `[${op.category}] ${op.label}`));
+        try {
+          const { operations } = await api('/api/pipeline/ops');
+          opsCatalog = operations;
+          opSelect.textContent = '';
+          for (const op of operations) {
+            opSelect.appendChild(h('option', { value: op.id }, `[${op.category}] ${op.label}`));
+          }
+          renderSteps();
+          void executePipeline();
+        } catch (err) {
+          toast(err.message, 'err');
         }
-        renderSteps();
-        void executePipeline();
       }
 
       const starterRecipes = [

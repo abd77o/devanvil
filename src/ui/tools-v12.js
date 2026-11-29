@@ -105,9 +105,13 @@
                             type: 'button',
                             class: 'btn btn-xs btn-primary',
                             onClick: async () => {
-                              await api('/api/workspace/environments/active', { body: { id: env.id } });
-                              toast(`Switched active environment -> ${env.name}`, 'ok');
-                              await refreshWorkspace();
+                              try {
+                                await api('/api/workspace/environments/active', { body: { id: env.id } });
+                                toast(`Switched active environment -> ${env.name}`, 'ok');
+                                await refreshWorkspace();
+                              } catch (err) {
+                                toast(err.message, 'err');
+                              }
                             },
                           },
                           'Set Active',
@@ -136,9 +140,13 @@
                             type: 'button',
                             class: 'btn btn-xs btn-ghost',
                             onClick: async () => {
-                              await api(`/api/workspace/environments/${encodeURIComponent(env.id)}`, { method: 'DELETE' });
-                              toast(`Deleted environment "${env.name}"`, 'ok');
-                              await refreshWorkspace();
+                              try {
+                                await api(`/api/workspace/environments/${encodeURIComponent(env.id)}`, { method: 'DELETE' });
+                                toast(`Deleted environment "${env.name}"`, 'ok');
+                                await refreshWorkspace();
+                              } catch (err) {
+                                toast(err.message, 'err');
+                              }
                             },
                           },
                           'Delete',
@@ -289,9 +297,13 @@
                         type: 'button',
                         class: 'btn btn-xs btn-ghost',
                         onClick: async () => {
-                          await api(`/api/workspace/collections/${encodeURIComponent(col.id)}/requests/${encodeURIComponent(req.id)}`, { method: 'DELETE' });
-                          toast(`Deleted request "${req.name}"`, 'ok');
-                          await refreshWorkspace();
+                          try {
+                            await api(`/api/workspace/collections/${encodeURIComponent(col.id)}/requests/${encodeURIComponent(req.id)}`, { method: 'DELETE' });
+                            toast(`Deleted request "${req.name}"`, 'ok');
+                            await refreshWorkspace();
+                          } catch (err) {
+                            toast(err.message, 'err');
+                          }
                         },
                       },
                       'Delete Request',
@@ -393,9 +405,13 @@
                           type: 'button',
                           class: 'btn btn-xs btn-ghost',
                           onClick: async () => {
-                            await api(`/api/workspace/collections/${encodeURIComponent(col.id)}`, { method: 'DELETE' });
-                            toast(`Deleted collection "${col.name}"`, 'ok');
-                            await refreshWorkspace();
+                            try {
+                              await api(`/api/workspace/collections/${encodeURIComponent(col.id)}`, { method: 'DELETE' });
+                              toast(`Deleted collection "${col.name}"`, 'ok');
+                              await refreshWorkspace();
+                            } catch (err) {
+                              toast(err.message, 'err');
+                            }
                           },
                         },
                         'Delete',
@@ -429,8 +445,12 @@
                   type: 'button',
                   class: 'btn btn-sm',
                   onClick: async () => {
-                    const data = await api('/api/workspace');
-                    await copyText(JSON.stringify(data.workspace, null, 2), 'Exported devanvil.json to clipboard');
+                    try {
+                      const data = await api('/api/workspace');
+                      await copyText(JSON.stringify(data.workspace, null, 2), 'Exported devanvil.json to clipboard');
+                    } catch (err) {
+                      toast(err.message, 'err');
+                    }
                   },
                 },
                 'Export devanvil.json',

@@ -179,7 +179,9 @@ export async function handleToolRoutes(
       res,
       200,
       verifyJwt(asString(body.token), asString(body.secret), {
-        allowedAlgorithms: Array.isArray(body.allowedAlgorithms) ? (body.allowedAlgorithms as JwtAlgorithm[]) : undefined,
+        allowedAlgorithms: Array.isArray(body.allowedAlgorithms)
+          ? (body.allowedAlgorithms.filter((x): x is JwtAlgorithm => typeof x === 'string').slice(0, 10) as JwtAlgorithm[])
+          : undefined,
         clockToleranceSec: asOptionalNumber(body.clockToleranceSec),
       }),
       denyIframe,
@@ -330,7 +332,12 @@ export async function handleToolRoutes(
       sendJson(res, 400, { error: 'Pipeline "steps" must be an array' }, denyIframe);
       return true;
     }
-    sendJson(res, 200, runPipeline(asString(body.input), (body.steps as PipelineStep[]) ?? []), denyIframe);
+    const rawSteps = (body.steps ?? []) as unknown[];
+    if (rawSteps.some((s) => !s || typeof s !== 'object' || Array.isArray(s) || typeof (s as { op?: unknown }).op !== 'string')) {
+      sendJson(res, 400, { error: 'Each pipeline step must be an object with a string "op" field' }, denyIframe);
+      return true;
+    }
+    sendJson(res, 200, runPipeline(asString(body.input), rawSteps as PipelineStep[]), denyIframe);
     return true;
   }
 

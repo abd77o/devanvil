@@ -30,7 +30,11 @@
       function saveHistory(entry) {
         const list = loadHistory().filter((x) => !(x.method === entry.method && x.url === entry.url));
         list.unshift(entry);
-        localStorage.setItem('devanvil.apiHistory', JSON.stringify(list.slice(0, 12)));
+        try {
+          localStorage.setItem('devanvil.apiHistory', JSON.stringify(list.slice(0, 12)));
+        } catch {
+          // Ignore storage quota or sandboxed iframe restrictions
+        }
         renderHistory();
       }
 
@@ -51,8 +55,12 @@
       const recordMockChk = h('input', { type: 'checkbox' });
       const envSelect = h('select', { style: { width: '160px' }, onChange: async (e) => {
         if (!e.target.value) return;
-        await api('/api/workspace/environments/active', { body: { id: e.target.value } });
-        toast('Active environment switched', 'ok');
+        try {
+          await api('/api/workspace/environments/active', { body: { id: e.target.value } });
+          toast('Active environment switched', 'ok');
+        } catch (err) {
+          toast(err.message, 'err');
+        }
       } });
 
       async function loadEnvironments() {
@@ -87,7 +95,7 @@
 
       const initialHeadersText = pending?.headers
         ? Object.entries(pending.headers).map(([k, v]) => `${k}: ${v}`).join('\n')
-        : 'Accept: application/json\nUser-Agent: DevAnvil/1.1';
+        : 'Accept: application/json\nUser-Agent: DevAnvil/2.1';
 
       const headersArea = h('textarea', {
         rows: 5,
@@ -148,13 +156,20 @@
         }
       }
 
+      function utf8ToBase64(str) {
+        const bytes = new TextEncoder().encode(str);
+        let bin = '';
+        for (const b of bytes) bin += String.fromCharCode(b);
+        return btoa(bin);
+      }
+
       function buildEffectiveHeaders() {
         const hdrs = parseHeadersText(headersArea.value);
         const aType = authTypeSel.value;
         const aVal = authValInput.value.trim();
         if (aType === 'bearer' && aVal) hdrs['Authorization'] = `Bearer ${aVal}`;
         else if (aType === 'apikey' && aVal) hdrs['X-API-Key'] = aVal;
-        else if (aType === 'basic' && aVal) hdrs['Authorization'] = `Basic ${btoa(aVal)}`;
+        else if (aType === 'basic' && aVal) hdrs['Authorization'] = `Basic ${utf8ToBase64(aVal)}`;
         return hdrs;
       }
 
@@ -485,15 +500,19 @@
                       type: 'button',
                       class: 'btn btn-xs',
                       onClick: async () => {
-                        const testMethod = r.method === 'ANY' ? 'GET' : r.method;
-                        const resp = await fetch(samplePath, {
-                          method: testMethod,
-                          headers: testMethod !== 'GET' && testMethod !== 'HEAD' ? { 'Content-Type': 'application/json' } : {},
-                          body: testMethod !== 'GET' && testMethod !== 'HEAD' ? '{"sample":true}' : undefined,
-                        });
-                        const txt = await resp.text();
-                        mockPreview.textContent = `${testMethod} ${samplePath} -> HTTP ${resp.status}\n\n${txt}`;
-                        await loadMocks();
+                        try {
+                          const testMethod = r.method === 'ANY' ? 'GET' : r.method;
+                          const resp = await fetch(samplePath, {
+                            method: testMethod,
+                            headers: testMethod !== 'GET' && testMethod !== 'HEAD' ? { 'Content-Type': 'application/json' } : {},
+                            body: testMethod !== 'GET' && testMethod !== 'HEAD' ? '{"sample":true}' : undefined,
+                          });
+                          const txt = await resp.text();
+                          mockPreview.textContent = `${testMethod} ${samplePath} -> HTTP ${resp.status}\n\n${txt}`;
+                          await loadMocks();
+                        } catch (err) {
+                          toast(err.message, 'err');
+                        }
                       },
                     },
                     'Test Live',
@@ -513,9 +532,13 @@
                       type: 'button',
                       class: 'btn btn-danger btn-xs',
                       onClick: async () => {
-                        await api(`/api/mocks/${r.id}`, { method: 'DELETE' });
-                        toast('Mock route removed', 'ok');
-                        await loadMocks();
+                        try {
+                          await api(`/api/mocks/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
+                          toast('Mock route removed', 'ok');
+                          await loadMocks();
+                        } catch (err) {
+                          toast(err.message, 'err');
+                        }
                       },
                     },
                     'Delete',
@@ -625,8 +648,12 @@
             sseBadge.className = 'badge badge-ok';
           });
           sseSource.addEventListener('webhook', async () => {
-            const refreshed = await api(`/api/webhooks/${encodeURIComponent(activeChannel)}`);
-            renderWebhookEvents(refreshed.events || []);
+            try {
+              const refreshed = await api(`/api/webhooks/${encodeURIComponent(activeChannel)}`);
+              renderWebhookEvents(refreshed.events || []);
+            } catch {
+              // Ignore transient refresh errors while SSE stays active
+            }
           });
           sseSource.addEventListener('cleared', () => {
             renderWebhookEvents([]);
@@ -642,12 +669,17 @@
       }
 
       async function sendTestWebhook() {
-        await fetch(`/hook/${encodeURIComponent(activeChannel)}/stripe-demo?env=staging`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Webhook-Signature': 't=1700000000,v1=demo_sig' },
-          body: JSON.stringify({ event: 'invoice.paid', amount: 4900, currency: 'usd', liveTest: true }),
-        });
-        toast('Captured test webhook live!', 'ok');
+        try {
+          const resp = await fetch(`/hook/${encodeURIComponent(activeChannel)}/stripe-demo?env=staging`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Webhook-Signature': 't=1700000000,v1=demo_sig' },
+            body: JSON.stringify({ event: 'invoice.paid', amount: 4900, currency: 'usd', liveTest: true }),
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          toast('Captured test webhook live!', 'ok');
+        } catch (err) {
+          toast(err.message, 'err');
+        }
       }
 
       const layout = h(
@@ -677,8 +709,12 @@
                   type: 'button',
                   class: 'btn btn-ghost btn-xs',
                   onClick: async () => {
-                    const data = await api('/api/mocks');
-                    await copyText(JSON.stringify(data.routes, null, 2), 'Exported mock routes JSON to clipboard');
+                    try {
+                      const data = await api('/api/mocks');
+                      await copyText(JSON.stringify(data.routes, null, 2), 'Exported mock routes JSON to clipboard');
+                    } catch (err) {
+                      toast(err.message, 'err');
+                    }
                   },
                 },
                 'Export JSON',
@@ -701,7 +737,13 @@
               channelInput,
               h('button', { type: 'button', class: 'btn btn-sm', onClick: () => connectChannel(channelInput.value) }, 'Switch Channel'),
               h('button', { type: 'button', class: 'btn btn-primary btn-sm', onClick: sendTestWebhook }, 'Send Test Webhook'),
-              h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => api(`/api/webhooks/${encodeURIComponent(activeChannel)}`, { method: 'DELETE' }) }, 'Clear'),
+              h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: async () => {
+                try {
+                  await api(`/api/webhooks/${encodeURIComponent(activeChannel)}`, { method: 'DELETE' });
+                } catch (err) {
+                  toast(err.message, 'err');
+                }
+              } }, 'Clear'),
             ),
             h(
               'div',

@@ -198,8 +198,8 @@ textarea { resize: vertical; min-height: 110px; line-height: 1.5; }
   padding: 8px 11px; border-radius: var(--radius-sm); border-left: 3px solid var(--border-strong);
   background: var(--bg-input); font-size: 12.5px; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap;
 }
-.finding.critical { border-left-color: var(--red); }
-.finding.warning { border-left-color: var(--accent); }
+.finding.critical, .finding.fail { border-left-color: var(--red); }
+.finding.warning, .finding.warn { border-left-color: var(--accent); }
 .finding.pass { border-left-color: var(--green); }
 .finding.info { border-left-color: var(--blue); }
 

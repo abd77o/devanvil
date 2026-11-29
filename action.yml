@@ -80,11 +80,11 @@ runs:
             ;;
           drift)
             read -r -a EXTRA <<< "$DA_EXTRA_ARGS"
-            "${CLI[@]}" drift "${EXTRA[@]}"
+            "${CLI[@]}" drift ${EXTRA[@]+"${EXTRA[@]}"}
             ;;
           load)
             read -r -a EXTRA <<< "$DA_EXTRA_ARGS"
-            "${CLI[@]}" load "$DA_TARGET" "${EXTRA[@]}"
+            "${CLI[@]}" load "$DA_TARGET" ${EXTRA[@]+"${EXTRA[@]}"}
             ;;
           *)
             echo "Unsupported mode: $DA_MODE" >&2

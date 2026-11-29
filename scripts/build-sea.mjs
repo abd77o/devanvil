@@ -5,7 +5,7 @@
  * 1. Compiles all `src/**\/*.ts` modules into CommonJS using the devDependency TypeScript API
  *    and packs them into one self-contained file: `sea-build/devanvil-bundle.cjs`.
  * 2. Embeds every static UI asset from `dist/ui/*` into `sea-config.json` (`assets["ui/<file>"]`)
- *    so the resulting SEA binary serves all 17 studios without any external files on disk.
+ *    so the resulting SEA binary serves all 18 studios without any external files on disk.
  * 3. Generates `sea-build/devanvil-sea.blob` via `node --experimental-sea-config` and smoke-tests
  *    the standalone bundle.
  *
@@ -13,7 +13,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, posix, relative, resolve } from 'node:path';
+import { join, posix, relative, resolve } from 'node:path';
 import ts from 'typescript';
 
 const root = process.cwd();

@@ -477,8 +477,8 @@ input:focus, select:focus, textarea:focus {
   font-size: 12.5px;
   border: 1px solid var(--border);
 }
-.finding.critical { background: var(--err-soft); border-color: rgba(244, 63, 94, 0.35); color: var(--err); }
-.finding.warning { background: var(--warn-soft); border-color: rgba(245, 158, 11, 0.35); color: var(--warn); }
+.finding.critical, .finding.fail { background: var(--err-soft); border-color: rgba(244, 63, 94, 0.35); color: var(--err); }
+.finding.warning, .finding.warn { background: var(--warn-soft); border-color: rgba(245, 158, 11, 0.35); color: var(--warn); }
 .finding.pass { background: var(--ok-soft); border-color: rgba(16, 185, 129, 0.3); color: var(--ok); }
 .finding.info { background: var(--info-soft); border-color: rgba(56, 189, 248, 0.3); color: var(--info); }
 

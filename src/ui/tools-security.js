@@ -255,29 +255,33 @@
       const pwOut = h('div', { class: 'stack' });
 
       async function genPasswords() {
-        const res = await api('/api/crypto/password', {
-          body: { length: Number(pwLen.value), symbols: pwSym.checked, excludeAmbiguous: pwAmb.checked, count: 3 },
-        });
-        pwOut.textContent = '';
-        for (const item of res.items) {
-          pwOut.appendChild(
-            h(
-              'div',
-              { class: 'list-item' },
+        try {
+          const res = await api('/api/crypto/password', {
+            body: { length: Number(pwLen.value), symbols: pwSym.checked, excludeAmbiguous: pwAmb.checked, count: 3 },
+          });
+          pwOut.textContent = '';
+          for (const item of res.items) {
+            pwOut.appendChild(
               h(
                 'div',
-                { class: 'row-between' },
-                h('code', { class: 'mono', style: { wordBreak: 'break-all', fontWeight: '600' } }, item.password),
-                h('button', { type: 'button', class: 'btn btn-ghost btn-xs', onClick: () => copyText(item.password, 'Password copied') }, 'Copy'),
+                { class: 'list-item' },
+                h(
+                  'div',
+                  { class: 'row-between' },
+                  h('code', { class: 'mono', style: { wordBreak: 'break-all', fontWeight: '600' } }, item.password),
+                  h('button', { type: 'button', class: 'btn btn-ghost btn-xs', onClick: () => copyText(item.password, 'Password copied') }, 'Copy'),
+                ),
+                h(
+                  'div',
+                  { class: 'row' },
+                  h('span', { class: `badge ${item.strength === 'very-strong' || item.strength === 'strong' ? 'badge-ok' : 'badge-warn'}` }, `${item.entropyBits} bits (${item.strength})`),
+                  h('span', { class: 'badge badge-subtle' }, `Offline crack: ${item.crackTimeEstimate}`),
+                ),
               ),
-              h(
-                'div',
-                { class: 'row' },
-                h('span', { class: `badge ${item.strength === 'very-strong' || item.strength === 'strong' ? 'badge-ok' : 'badge-warn'}` }, `${item.entropyBits} bits (${item.strength})`),
-                h('span', { class: 'badge badge-subtle' }, `Offline crack: ${item.crackTimeEstimate}`),
-              ),
-            ),
-          );
+            );
+          }
+        } catch (err) {
+          toast(err.message, 'err');
         }
       }
 
@@ -295,8 +299,12 @@
       const idOut = h('pre', { class: 'code-box' }, '');
 
       async function genIds() {
-        const res = await api('/api/crypto/ids', { body: { kind: idKind.value, count: 6 } });
-        idOut.textContent = res.ids.join('\n');
+        try {
+          const res = await api('/api/crypto/ids', { body: { kind: idKind.value, count: 6 } });
+          idOut.textContent = res.ids.join('\n');
+        } catch (err) {
+          toast(err.message, 'err');
+        }
       }
 
       const layout = h(

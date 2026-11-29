@@ -440,8 +440,10 @@
     }
     const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
     for (const k of keys) {
-      if (!(k in a)) changes.push({ type: 'added', path: `${path}.${k}`, after: b[k] });
-      else if (!(k in b)) changes.push({ type: 'removed', path: `${path}.${k}`, before: a[k] });
+      const inA = Object.prototype.hasOwnProperty.call(a, k);
+      const inB = Object.prototype.hasOwnProperty.call(b, k);
+      if (!inA) changes.push({ type: 'added', path: `${path}.${k}`, after: b[k] });
+      else if (!inB) changes.push({ type: 'removed', path: `${path}.${k}`, before: a[k] });
       else changes.push(...semanticJsonDiff(a[k], b[k], `${path}.${k}`));
     }
     return changes;
@@ -877,7 +879,9 @@ components:
           const data = encoder.encode(hashIn.value);
           const s256 = bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256', data)));
           const s512 = bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-512', data)));
-          const b64 = btoa(String.fromCharCode(...data));
+          let bin = '';
+          for (const b of data) bin += String.fromCharCode(b);
+          const b64 = btoa(bin);
           hashOut.textContent = `SHA-256:  ${s256}\nSHA-512:  ${s512}\nBase64:   ${b64}\nURL Enc:  ${encodeURIComponent(hashIn.value)}`;
         }
         hashIn.addEventListener('input', runHashes);
@@ -1484,6 +1488,7 @@ components:
               let res = 0n;
               let shift = 0n;
               while (pos < bytes.length) {
+                if (shift > 63n) throw new Error('Malformed varint (>10 bytes)');
                 const b = BigInt(bytes[pos++]);
                 res |= (b & 0x7fn) << shift;
                 if ((b & 0x80n) === 0n) return res;
@@ -1492,22 +1497,32 @@ components:
               throw new Error('Truncated varint');
             };
             while (pos < bytes.length) {
-              const tag = Number(readVarint());
-              const fieldNumber = tag >>> 3;
-              const wireType = tag & 7;
+              const tag = readVarint();
+              const fieldNumberBig = tag >> 3n;
+              if (fieldNumberBig <= 0n || fieldNumberBig > 536870911n) {
+                throw new Error(`Invalid Protobuf field number: ${fieldNumberBig}`);
+              }
+              const fieldNumber = Number(fieldNumberBig);
+              const wireType = Number(tag & 7n);
               if (wireType === 0) {
                 const v = readVarint();
-                fields.push({ fieldNumber, wireType: 'varint', uint: Number(v), bool: v !== 0n });
+                fields.push({ fieldNumber, wireType: 'varint', uint: v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v.toString(), bool: v !== 0n });
               } else if (wireType === 2) {
-                const len = Number(readVarint());
+                const lenBig = readVarint();
+                const len = Number(lenBig);
+                if (!Number.isSafeInteger(len) || len < 0 || pos + len > bytes.length) {
+                  throw new Error(`Truncated length-delimited field ${fieldNumber}`);
+                }
                 const slice = bytes.slice(pos, pos + len);
                 pos += len;
                 fields.push({ fieldNumber, wireType: 'length-delimited', utf8: new TextDecoder().decode(slice), byteLength: len });
               } else if (wireType === 5) {
+                if (pos + 4 > bytes.length) throw new Error(`Truncated fixed32 field ${fieldNumber}`);
                 const dv = new DataView(bytes.buffer, bytes.byteOffset + pos, 4);
                 pos += 4;
                 fields.push({ fieldNumber, wireType: 'fixed32', uint32: dv.getUint32(0, true), float: dv.getFloat32(0, true) });
               } else if (wireType === 1) {
+                if (pos + 8 > bytes.length) throw new Error(`Truncated fixed64 field ${fieldNumber}`);
                 const dv = new DataView(bytes.buffer, bytes.byteOffset + pos, 8);
                 pos += 8;
                 fields.push({ fieldNumber, wireType: 'fixed64', double: dv.getFloat64(0, true) });

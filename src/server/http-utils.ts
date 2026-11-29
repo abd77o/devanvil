@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { DEFAULT_MAX_BODY_BYTES, safeJsonParse } from '../core/security.js';
+import { DEFAULT_MAX_BODY_BYTES, isDangerousKey, safeJsonParse } from '../core/security.js';
 import type { MockStore } from './mock-store.js';
 import type { PluginLoader } from './plugin-loader.js';
 import type { RecorderStore } from './recorder-store.js';
@@ -65,6 +65,7 @@ export function asStringMap(val: unknown): Record<string, string> | undefined {
   }
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (isDangerousKey(k)) continue;
     out[k] = String(v ?? '');
   }
   return out;
@@ -109,10 +110,22 @@ export async function readBody(req: IncomingMessage, maxBytes = DEFAULT_MAX_BODY
       chunks.push(chunk);
     });
     req.on('end', () => {
-      if (!aborted) resolveBody(Buffer.concat(chunks).toString('utf8'));
+      if (!aborted) {
+        aborted = true;
+        resolveBody(Buffer.concat(chunks).toString('utf8'));
+      }
+    });
+    req.on('aborted', () => {
+      if (!aborted) {
+        aborted = true;
+        rejectBody(Object.assign(new Error('Request aborted before completion'), { statusCode: 400 }));
+      }
     });
     req.on('error', (err) => {
-      if (!aborted) rejectBody(err);
+      if (!aborted) {
+        aborted = true;
+        rejectBody(err);
+      }
     });
   });
 }

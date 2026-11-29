@@ -1,4 +1,5 @@
 import * as assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { checkOpenApiContractDrift } from '../src/core/contract-drift.js';
 import { parseToml, parseYaml } from '../src/core/converters.js';
@@ -13,6 +14,7 @@ import { testRegex } from '../src/core/regex.js';
 import { formatSecretsAsSarif, scanSecrets } from '../src/core/secrets.js';
 import { isPrivateIp, validateProxyTargetUrl } from '../src/core/security.js';
 import { createDevAnvilServer } from '../src/server/app.js';
+import { asStringMap } from '../src/server/http-utils.js';
 import { executeMcpTool } from '../src/server/mcp.js';
 
 describe('Security & Line-by-Line Audit Regression Suite', () => {
@@ -206,5 +208,48 @@ describe('Security & Line-by-Line Audit Regression Suite', () => {
 
     const deepToml = `a = ${'['.repeat(40)}1${']'.repeat(40)}`;
     assert.throws(() => parseToml(deepToml), /depth limit/i);
+  });
+
+  it('strips dangerous prototype keys in asStringMap and rejects malformed pipeline steps', async () => {
+    const cleaned = asStringMap(JSON.parse('{"__proto__":"evil","constructor":"bad","prototype":"x","X-Safe":"ok"}'));
+    assert.ok(cleaned);
+    assert.equal(Object.prototype.hasOwnProperty.call(cleaned, '__proto__'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(cleaned, 'constructor'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(cleaned, 'prototype'), false);
+    assert.equal(cleaned['X-Safe'], 'ok');
+
+    const { server } = createDevAnvilServer({ host: '127.0.0.1', port: 0, allowPrivateProxy: false });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const base = `http://127.0.0.1:${addr.port}`;
+    try {
+      const badPipe = await fetch(`${base}/api/pipeline/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ input: 'hello', steps: [null, { op: 123 }] }),
+      });
+      assert.equal(badPipe.status, 400);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('ships complete UI finding styles and fail-closed SHA-256 verification in installers', () => {
+    const uiCss = readFileSync('src/ui/styles.css', 'utf8');
+    assert.match(uiCss, /\.finding\.fail\b/);
+    assert.match(uiCss, /\.finding\.warn\b/);
+
+    const pgCss = readFileSync('docs/playground.css', 'utf8');
+    assert.match(pgCss, /\.finding\.fail\b/);
+    assert.match(pgCss, /\.finding\.warn\b/);
+
+    const sh = readFileSync('install.sh', 'utf8');
+    assert.match(sh, /Failed to download \$\{ASSET\}\.sha256/);
+    assert.match(sh, /\^\[a-f0-9\]\{64\}\$/);
+
+    const ps1 = readFileSync('install.ps1', 'utf8');
+    assert.match(ps1, /SHA-256 verification failed: unable to download/);
+    assert.match(ps1, /\^\[a-f0-9\]\{64\}\$/);
   });
 });
