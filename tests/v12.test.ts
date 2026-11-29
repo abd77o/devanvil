@@ -54,7 +54,7 @@ describe('DevAnvil v1.2 Features: Repo Scanner, Importers, Workspaces, MCP & SSE
       const report = scanDirectory(dir);
       assert.ok(report.scannedFiles >= 1);
       assert.equal(report.totalFindings, 1);
-      assert.equal(report.findings[0]?.file, path.join('src', 'config.ts'));
+      assert.equal(report.findings[0]?.file, 'src/config.ts');
       assert.equal(report.findings[0]?.line, 1);
 
       const sarif = formatSecretsAsSarif(report.findings) as {
