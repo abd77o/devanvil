@@ -79,6 +79,55 @@ Ready-to-use launch templates for sharing **DevAnvil v2.0 — The Sovereign Deve
 > - `node:worker_threads` + no-codegen VM plugin isolation
 > - Strict CSP (`0` `innerHTML`, `0` inline scripts)
 > - SSRF + DNS-pinning on Proxy/Load/TLS/WebSocket
-> - 45 automated & adversarial security tests
+> - 50 automated & adversarial security tests (18 studios · 16 MCP tools)
 >
 > Try live in your browser: https://abd77o.github.io/devanvil/
+
+---
+
+## 5. Arabic Launch Posts (LinkedIn & X / Twitter)
+
+### LinkedIn (بالعربية)
+
+> أطلقت اليوم **DevAnvil v2.1.0** — منصة مطورين مفتوحة المصدر (MIT) تعمل **100% أوفلاين** و بـ **صفر مكتبات خارجية وقت التشغيل (`0 runtime dependencies`)**!
+>
+> الفكرة ببساطة: لماذا نلصق JWTs الإنتاج، وملفات `.env`، وخطط `SQL EXPLAIN`، وسجلات الخادم في 15 موقعًا عشوائيًا أو تطبيقات سحابية تطلب تسجيل دخول؟
+>
+> **ماذا تقدّم DevAnvil v2.1 في 198 kB فقط؟**
+> - **18 ستوديو محلي كامل:** HTTP Client + Traffic Recorder (يحوّل الترافيك إلى OpenAPI وموكس بضغطة زر)، فحص انحراف العقود (OpenAPI Contract Drift)، فك تشفير Protobuf الخام (`.proto` + Binary Wire)، OAuth 2.0/OIDC PKCE، اختبار ضغط HTTP مع بوابات CI (`--max-p95` / `--min-rps`)، محلّل خطط PostgreSQL/SQLite EXPLAIN، محلّل Logs مع Error Fingerprinting، فاحص أسرار Git (`SARIF 2.1.0`)، فاحص شهادات TLS/X.509، WebSocket/SSE/GraphQL، وإضافات معزولة عبر `worker_threads + VM`.
+> - **16 أداة MCP أوفلاين لوكلاء الذكاء الاصطناعي** (`Claude Code`, `Cursor`, `Windsurf`) عبر `devanvil mcp`.
+> - **تثبيت فوري بسطر واحد:** `brew install abd77o/tap/devanvil` أو تحميل ملف تنفيذي مستقل `devanvil-linux-x64` بدون Node.js!
+> - **أمان صارم مُختبر:** 50 اختبارًا آليًا وهجوميًا (SSRF/DNS Pinning، عزل Plugins ضد الهروب، Strict CSP بدون `innerHTML`).
+>
+> جرّب الـ Playground التفاعلي في المتصفح الآن: https://abd77o.github.io/devanvil/
+> المستودع على GitHub: https://github.com/abd77o/devanvil
+>
+> #OpenSource #DevTools #Backend #Security #MCP #NodeJS #DeveloperExperience
+
+### X / Twitter Thread (بالعربية — 3 تغريدات)
+
+**تغريدة 1:**
+> أطلقت **DevAnvil v2.1** — منصة مطورين كاملة تعمل **100% أوفلاين** وبـ **0 مكتبات خارجية**!
+>
+> 18 ستوديو محلي + 16 أداة MCP لوكلاء الذكاء الاصطناعي + CLI كامل في حزمة 198 kB (MIT).
+>
+> جرّبها فورًا في المتصفح: https://abd77o.github.io/devanvil/
+> الكود المفتوح: https://github.com/abd77o/devanvil
+
+**تغريدة 2:**
+> أبرز ما في v2.1:
+> - كشف OpenAPI Contract Drift + تسجيل الترافيك وتوليد OpenAPI/Mocks بضغطة زر
+> - فك تشفير Protobuf Wire الخام (Hex/Base64 + `.proto`)
+> - OAuth2/OIDC PKCE (RFC 7636) أوفلاين
+> - اختبار ضغط HTTP (`devanvil load`) + محلّل SQL EXPLAIN + محلّل Logs
+> - إضافات معزولة داخل `worker_threads + VM`
+
+**تغريدة 3:**
+> ثبّتها فورًا على macOS/Linux عبر Homebrew:
+> `brew install abd77o/tap/devanvil`
+>
+> أو شغّل 16 أداة أوفلاين لـ Claude Code / Cursor بأمر واحد:
+> `devanvil mcp`
+>
+> صفر تتبع · صفر سحابة · 50/50 اختبار ناجح.
+

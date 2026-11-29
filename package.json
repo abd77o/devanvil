@@ -47,7 +47,7 @@
     }
   },
   "bin": {
-    "devanvil": "./dist/cli.js"
+    "devanvil": "dist/cli.js"
   },
   "files": [
     "dist",
