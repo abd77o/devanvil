@@ -28,12 +28,16 @@ jobs:
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      tgz_sha256: ${{ steps.tarball.outputs.sha256 }}
+      tgz_uploaded: ${{ steps.tarball.outputs.uploaded }}
     steps:
       - name: Resolve release metadata
         id: meta
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.release_tag }}"
+            TAG="$INPUT_TAG"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
@@ -43,10 +47,10 @@ jobs:
           echo "Releasing tag=${TAG} version=${VER}"
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22 (supports npm OIDC Trusted Publishing)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'
@@ -72,12 +76,42 @@ jobs:
             echo "devanvil@${PKG_VER} is already published on npm — skipping."
             exit 0
           fi
-          # Upgrade npm CLI for OIDC Trusted Publishing support (>= 11.5.1)
           npm install -g npm@latest
           npm publish --provenance --access public
 
+      - name: Pack & preserve release tarball (idempotent for Homebrew SHA-256)
+        id: tarball
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.version }}
+        run: |
+          TGZ="devanvil-${VER}.tgz"
+          # Only pack & upload tarball if this release doesn't already have one (keeps Homebrew SHA-256 immutable)
+          EXISTING=$(curl -sS -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" | \
+            node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const a=(d.assets||[]).find(x=>x.name==='${TGZ}'); console.log(a ? a.browser_download_url : '');")
+          if [ -n "$EXISTING" ]; then
+            echo "Release tarball ${TGZ} already exists — keeping immutable SHA-256."
+            SHA=$(curl -sSL "$EXISTING" | sha256sum | awk '{print $1}')
+            echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+            echo "uploaded=false" >> "$GITHUB_OUTPUT"
+          else
+            npm pack
+            SHA=$(sha256sum "$TGZ" | awk '{print $1}')
+            echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+            echo "uploaded=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload new release tarball to GitHub Release
+        if: steps.tarball.outputs.uploaded == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          files: devanvil-${{ steps.meta.outputs.version }}.tgz
+
       - name: Log in to GitHub Container Registry (GHCR)
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -92,6 +126,32 @@ jobs:
           docker push "${IMAGE}:${VER}"
           docker push "${IMAGE}:latest"
 
+      - name: Auto-update Homebrew Tap (when HOMEBREW_TAP_TOKEN secret is set)
+        if: steps.tarball.outputs.uploaded == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VER: ${{ steps.meta.outputs.version }}
+          SHA: ${{ steps.tarball.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN secret not configured — skipping automatic Homebrew tap update."
+            exit 0
+          fi
+          AUTH_B64=$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 -w0)
+          git -c "http.extraheader=Authorization: Basic ${AUTH_B64}" clone \
+            "https://github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-tap.git" /tmp/homebrew-tap
+          node scripts/update-homebrew-formula.mjs "$VER" "$SHA" /tmp/homebrew-tap/Formula/devanvil.rb
+          cd /tmp/homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/devanvil.rb
+          git diff --cached --quiet || (
+            git commit -m "chore(devanvil): bump formula to v${VER}"
+            git -c "http.extraheader=Authorization: Basic ${AUTH_B64}" push origin main
+          )
+          rm -rf /tmp/homebrew-tap
+
   build-sea-binaries:
     needs: verify-and-publish
     strategy:
@@ -100,6 +160,10 @@ jobs:
         include:
           - os: ubuntu-latest
             artifact: devanvil-linux-x64
+            ext: ''
+            postject_extra: ''
+          - os: ubuntu-24.04-arm
+            artifact: devanvil-linux-arm64
             ext: ''
             postject_extra: ''
           - os: macos-latest
@@ -112,9 +176,9 @@ jobs:
             postject_extra: ''
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
 
@@ -148,7 +212,7 @@ jobs:
           "
 
       - name: Upload standalone binary & checksum to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.verify-and-publish.outputs.tag }}
           files: |
