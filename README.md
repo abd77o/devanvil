@@ -16,6 +16,7 @@
 [![TypeScript Strict](https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square)](tsconfig.json)
 [![Tests Passing](https://img.shields.io/badge/tests-64%2F64%20passing-10b981?style=flat-square)](tests/)
 [![MCP Server](https://img.shields.io/badge/MCP_Server-16_Offline_Tools-38bdf8?style=flat-square)](#ai-agent-mcp-server)
+[![DevAnvil MCP server](https://glama.ai/mcp/servers/abd77o/devanvil/badges/score.svg)](https://glama.ai/mcp/servers/abd77o/devanvil)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Offline First](https://img.shields.io/badge/privacy-100%25%20offline%20%7C%200%20telemetry-0f172a?style=flat-square)](SECURITY.md)
 
