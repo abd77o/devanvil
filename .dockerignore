@@ -1,8 +1,11 @@
 node_modules
 dist-test
+sea-build
 .git
 .github
 tests
 docs
 *.md
+!README.md
+*.tgz
 .DS_Store

@@ -73,3 +73,7 @@ jobs:
 
       - name: Verify npm tarball packaging
         run: npm pack --dry-run
+
+      - name: Verify Docker image build
+        if: matrix.node-version == 20
+        run: docker build -t devanvil:ci-check .
