@@ -148,7 +148,7 @@ jobs:
           "
 
       - name: Upload standalone binary & checksum to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.verify-and-publish.outputs.tag }}
           files: |
