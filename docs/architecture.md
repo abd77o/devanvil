@@ -85,4 +85,4 @@ DevAnvil is structured into four cleanly separated layers with **zero runtime th
 
 ## Verification
 
-Every layer is verified by `tests/` (**95 automated tests** across 18 suites: `core`, `security`, `server`, `v12`, `v13`, `v20`, `v21`, `audit`, `hardening`, `ui-contract`, `coverage`) plus Playwright browser E2E (`scripts/e2e-ui.mjs`) running on Node 20 and Node 22 across Linux, macOS, and Windows.
+Every layer is verified by `tests/` (**103 automated tests** across 19 suites: `core`, `security`, `server`, `v12`, `v13`, `v20`, `v21`, `v214`, `audit`, `hardening`, `ui-contract`, `coverage`) plus Playwright browser E2E (`scripts/e2e-ui.mjs`) running on Node 20 and Node 22 across Linux, macOS, and Windows.

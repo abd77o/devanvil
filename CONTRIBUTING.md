@@ -31,7 +31,7 @@ npm run dev
 - `src/server/mcp.ts` — Model Context Protocol (MCP) stdio + Streamable HTTP server (16 tools)
 - `src/ui/` — Zero-build vanilla JS/CSS Web Studio UI (18 studios)
 - `docs/playground.js` — Standalone offline browser playground for GitHub Pages
-- `tests/` — Comprehensive `node:test` suites (`core.test.ts`, `security.test.ts`, `server.test.ts`, `v12.test.ts`, `v13.test.ts`, `v20.test.ts`, `v21.test.ts`, `audit.test.ts`, `hardening.test.ts`, `ui-contract.test.ts`, `coverage.test.ts`)
+- `tests/` — Comprehensive `node:test` suites (`core.test.ts`, `security.test.ts`, `server.test.ts`, `v12.test.ts`, `v13.test.ts`, `v20.test.ts`, `v21.test.ts`, `v214.test.ts`, `audit.test.ts`, `hardening.test.ts`, `ui-contract.test.ts`, `coverage.test.ts`)
 
 ## Adding a New Tool Studio
 

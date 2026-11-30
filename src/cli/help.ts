@@ -36,13 +36,14 @@ ${c.bold('COMMANDS')}
   ${c.cyan('import')} <postman|har|http> <f> Convert Postman v2.1, HAR 1.2, or .http into DevAnvil JSON
   ${c.cyan('scan')} [file|dir|text]          Scan file, stdin, OR full directory for leaked secrets
     --staged                    Scan only git staged files (pre-commit gate)
+    --fail-on-incomplete        Fail closed (exit 1) if any file/dir is skipped (oversized/unreadable/limit)
     --redact                    Output safe redacted text (for file/stdin)
     --sarif                     Output SARIF 2.1.0 JSON for GitHub Code Scanning
   ${c.cyan('env')} <file> [--example f]      Validate .env file syntax, duplicates & .env.example drift
   ${c.cyan('tokens')} [file|text] [--compact] Estimate LLM tokens & cost across Claude/GPT/Gemini/Llama
-  ${c.cyan('jwt')} <decode|sign|verify>      Inspect, audit, sign, or verify JWT tokens
+  ${c.cyan('jwt')} <decode|sign|verify>      Inspect, audit, sign, or verify JWT tokens (HS/RS/ES 256/384/512)
   ${c.cyan('convert')} --from <f> --to <t>   Convert JSON/YAML/TOML/XML/CSV/Query -> JSON/YAML/TOML/XML/CSV/TS/Schema
-  ${c.cyan('hash')} <algo> [text]            Compute SHA-256/512/BLAKE2b/HMAC (--secret <key>)
+  ${c.cyan('hash')} <algo> [text]            Compute md5/sha1/sha256/sha384/sha512/blake2b512/blake2s256 (--secret)
   ${c.cyan('aes')} <encrypt|decrypt>         Authenticated AES-256-GCM encryption (--key <passphrase>)
   ${c.cyan('encode')} <codec> [text]         Encode (base64, base64url, hex, url, html, gzip-base64, ...)
   ${c.cyan('decode')} <codec> [text]         Decode using any supported codec

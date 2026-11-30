@@ -135,6 +135,7 @@ export async function handleWorkspaceAndPluginRoutes(
     if (loaded.mockRoutes.length > 0) {
       mockStore.importRoutes(loaded.mockRoutes, Boolean(body.replaceMocks));
     }
+    await workspaceStore.flushAsync();
     sendJson(
       res,
       200,
@@ -185,6 +186,7 @@ export async function handleWorkspaceAndPluginRoutes(
     if (loaded.mockRoutes.length > 0) {
       mockStore.importRoutes(loaded.mockRoutes, Boolean(body.replaceMocks));
     }
+    await workspaceStore.flushAsync();
     sendJson(
       res,
       200,
@@ -203,6 +205,7 @@ export async function handleWorkspaceAndPluginRoutes(
       name: asString(body.name),
       variables: asStringMap(body.variables) ?? {},
     });
+    await workspaceStore.flushAsync();
     sendJson(
       res,
       201,
@@ -218,6 +221,7 @@ export async function handleWorkspaceAndPluginRoutes(
   if (method === 'POST' && pathname === '/api/workspace/environments/active') {
     const body = await readJsonBody(req);
     const env = workspaceStore.setActiveEnvironment(asString(body.id));
+    await workspaceStore.flushAsync();
     sendJson(res, 200, { activeEnvironment: env }, denyIframe);
     return true;
   }
@@ -230,6 +234,7 @@ export async function handleWorkspaceAndPluginRoutes(
       return true;
     }
     const deleted = workspaceStore.deleteEnvironment(id);
+    if (deleted) await workspaceStore.flushAsync();
     sendJson(res, deleted ? 200 : 404, { deleted }, denyIframe);
     return true;
   }
@@ -258,6 +263,7 @@ export async function handleWorkspaceAndPluginRoutes(
         assertions: Array.isArray(body.assertions) ? (body.assertions as RequestAssertion[]) : undefined,
         extract: Array.isArray(body.extract) ? (body.extract as RequestExtraction[]) : undefined,
       });
+      await workspaceStore.flushAsync();
       sendJson(
         res,
         200,
@@ -268,6 +274,7 @@ export async function handleWorkspaceAndPluginRoutes(
     }
     if (method === 'DELETE') {
       const deleted = workspaceStore.deleteRequestFromCollection(colId, reqId);
+      if (deleted) await workspaceStore.flushAsync();
       sendJson(
         res,
         deleted ? 200 : 404,
@@ -291,6 +298,7 @@ export async function handleWorkspaceAndPluginRoutes(
         assertions: Array.isArray(r.assertions) ? (r.assertions as RequestAssertion[]) : undefined,
         extract: Array.isArray(r.extract) ? (r.extract as RequestExtraction[]) : undefined,
       });
+      await workspaceStore.flushAsync();
       sendJson(res, 201, { request: saved, workspace: workspaceStore.getSnapshot(mockStore.list()) }, denyIframe);
       return true;
     }
@@ -298,6 +306,7 @@ export async function handleWorkspaceAndPluginRoutes(
       asString(body.name, 'New Collection'),
       Array.isArray(body.requests) ? (body.requests as SavedApiRequest[]) : [],
     );
+    await workspaceStore.flushAsync();
     sendJson(res, 201, { collection: col, workspace: workspaceStore.getSnapshot(mockStore.list()) }, denyIframe);
     return true;
   }
@@ -310,6 +319,7 @@ export async function handleWorkspaceAndPluginRoutes(
       return true;
     }
     const deleted = workspaceStore.deleteCollection(id);
+    if (deleted) await workspaceStore.flushAsync();
     sendJson(res, deleted ? 200 : 404, { deleted }, denyIframe);
     return true;
   }
@@ -337,6 +347,7 @@ export async function handleWorkspaceAndPluginRoutes(
       mountedMocksCount = mounted.length;
       workspaceStore.syncMocksAndPersist(mockStore.list());
     }
+    await workspaceStore.flushAsync();
     sendJson(
       res,
       201,

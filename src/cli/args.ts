@@ -41,7 +41,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
       } else {
         const key = token.slice(2);
         const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith('-')) {
+        if (next !== undefined && (!next.startsWith('-') || /^-\d+(?:\.\d+)?$/.test(next))) {
           recordFlag(key, next);
           i++;
         } else {
@@ -51,7 +51,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     } else if (token.startsWith('-') && token.length === 2) {
       const key = token.slice(1);
       const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith('-')) {
+      if (next !== undefined && (!next.startsWith('-') || /^-\d+(?:\.\d+)?$/.test(next))) {
         recordFlag(key, next);
         i++;
       } else {
@@ -62,6 +62,49 @@ export function parseArgs(argv: string[]): ParsedArgs {
     }
   }
   return { positionals, flags, multiFlags };
+}
+
+export function parseStrictIntFlag(
+  value: string | boolean | undefined,
+  flagName: string,
+  opts: { defaultValue?: number; min: number; max: number },
+): number {
+  if (value === undefined) {
+    if (opts.defaultValue !== undefined) return opts.defaultValue;
+    throw new Error(`Missing required integer flag --${flagName}`);
+  }
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid --${flagName}: expected an integer between ${opts.min} and ${opts.max}`);
+  }
+  const trimmed = value.trim();
+  if (!/^-?\d+$/.test(trimmed)) {
+    throw new Error(`Invalid --${flagName} "${value}": expected an integer between ${opts.min} and ${opts.max}`);
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < opts.min || parsed > opts.max) {
+    throw new Error(`Invalid --${flagName} "${value}": must be between ${opts.min} and ${opts.max}`);
+  }
+  return parsed;
+}
+
+export function parseStrictNumberFlag(
+  value: string | boolean | undefined,
+  flagName: string,
+  opts: { min: number; max: number },
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid --${flagName}: expected a number between ${opts.min} and ${opts.max}`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed || !/^-?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) {
+    throw new Error(`Invalid --${flagName} "${value}": expected a finite number between ${opts.min} and ${opts.max}`);
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < opts.min || parsed > opts.max) {
+    throw new Error(`Invalid --${flagName} "${value}": must be between ${opts.min} and ${opts.max}`);
+  }
+  return parsed;
 }
 
 export function parseHeaderFlags(entries: string[]): Record<string, string> {

@@ -67,6 +67,10 @@ export async function handleNetworkRoutes(
         body: reqBody,
         timeoutMs: asOptionalNumber(body.timeoutMs),
         followRedirects: body.followRedirects !== false,
+        forwardAuthHeadersOnCrossOriginRedirect: body.forwardAuthHeadersOnCrossOriginRedirect === true,
+        sensitiveRedirectHeaders: Array.isArray(body.sensitiveRedirectHeaders)
+          ? body.sensitiveRedirectHeaders.filter((h): h is string => typeof h === 'string').slice(0, 30)
+          : undefined,
       },
       { allowPrivate: allowPrivateProxy },
     );
@@ -102,6 +106,7 @@ export async function handleNetworkRoutes(
         body: safeMockBody,
       });
       workspaceStore.syncMocksAndPersist(mockStore.list());
+      await workspaceStore.flushAsync();
       recordedMockPath = `/mock${mockPath}`;
     }
 
@@ -333,12 +338,14 @@ export async function handleNetworkRoutes(
       const routes = recorderStore.toMockRoutes();
       const mounted = mockStore.importRoutes(routes, Boolean(body.replace));
       workspaceStore.syncMocksAndPersist(mockStore.list());
+      await workspaceStore.flushAsync();
       sendJson(res, 201, { mode, mountedCount: mounted.length, routes: mockStore.list() }, denyIframe);
       return true;
     }
     if (mode === 'collection') {
       const name = asString(body.name, `Recorded Traffic (${new Date().toISOString().slice(0, 10)})`);
       const collection = workspaceStore.addCollection(name, recorderStore.toSavedRequests());
+      await workspaceStore.flushAsync();
       sendJson(res, 201, { mode, collection, requestCount: collection.requests.length }, denyIframe);
       return true;
     }
@@ -384,6 +391,7 @@ export async function handleNetworkRoutes(
     const imported = mockStore.importRoutes(body.routes as MockRouteInput[], Boolean(body.replace));
     const skippedCount = Math.max(0, requestedCount - imported.length);
     workspaceStore.syncMocksAndPersist(mockStore.list());
+    await workspaceStore.flushAsync();
     sendJson(
       res,
       201,
@@ -408,6 +416,7 @@ export async function handleNetworkRoutes(
       enabled: body.enabled !== false,
     });
     workspaceStore.syncMocksAndPersist(mockStore.list());
+    await workspaceStore.flushAsync();
     sendJson(res, 201, created, denyIframe);
     return true;
   }
@@ -445,12 +454,16 @@ export async function handleNetworkRoutes(
       if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
       const updated = mockStore.update(id, patch);
       workspaceStore.syncMocksAndPersist(mockStore.list());
+      await workspaceStore.flushAsync();
       sendJson(res, 200, updated, denyIframe);
       return true;
     }
     if (method === 'DELETE') {
       const deleted = mockStore.delete(id);
-      if (deleted) workspaceStore.syncMocksAndPersist(mockStore.list());
+      if (deleted) {
+        workspaceStore.syncMocksAndPersist(mockStore.list());
+        await workspaceStore.flushAsync();
+      }
       sendJson(res, deleted ? 200 : 404, { deleted }, denyIframe);
       return true;
     }
@@ -467,6 +480,7 @@ export async function handleNetworkRoutes(
     const mounted = mockStore.importRoutes(routes, Boolean(body.replace));
     const skippedCount = Math.max(0, routes.length - mounted.length);
     workspaceStore.syncMocksAndPersist(mockStore.list());
+    await workspaceStore.flushAsync();
     sendJson(
       res,
       201,

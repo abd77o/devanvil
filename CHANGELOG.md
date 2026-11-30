@@ -2,6 +2,20 @@
 
 All notable changes to **DevAnvil** are documented in this file.
 
+## [2.1.4] - 2026-11-30
+
+### Security & Validation Fixes
+- **Fail-Closed Incomplete Secret Scans (`--fail-on-incomplete`)** (`src/core/secrets.ts`, `src/cli.ts`, `examples/pre-commit-secret-gate.sh`, `.github/workflows/{ci,release}.yml`): Exposed explicit `incomplete` and `incompleteReasons` (`oversized`, `unreadable`, `unreadableDirectory`, `maxFiles`, `maxDepth`) on `scanDirectory` and `scanGitStaged`, added `--fail-on-incomplete` / `--strict` fail-closed CLI exit mode, and enabled it in CI, Release, and the pre-commit hook template.
+- **Strict Numeric Validation in Crypto Core & CLI** (`src/core/crypto.ts`, `src/cli/args.ts`, `src/cli.ts`): Replaced unchecked `Number()` coercion with `parseStrictIntFlag` / `parseStrictNumberFlag` and explicit finite positive-integer guards in `generatePassword` and `generateNanoId`, rejecting `NaN`, negative, fractional, and out-of-range arguments with a non-zero exit code instead of producing empty credentials or empty output.
+- **Custom Credential Header Protection on Cross-Origin & HTTPS→HTTP Redirects** (`src/server/http-proxy.ts`, `src/server/routes/network-routes.ts`): Extended cross-origin and HTTPS→HTTP downgrade redirect stripping beyond `Authorization`/`Cookie`/`Proxy-Authorization` to cover custom credential headers (`X-API-Key`, `X-Auth-Token`, `X-Access-Token`, `X-Secret-Key`, `*-Token`/`*-Secret`/`*-Api-Key`, plus configurable `sensitiveRedirectHeaders`) with explicit opt-in (`forwardAuthHeadersOnCrossOriginRedirect: true`) and clear developer warnings.
+
+### Protocol, Consistency, Async I/O & Docs Fixes
+- **Complete JWT Algorithm Support (`RS384/512`, `ES384/512`)** (`src/core/jwt.ts`, `src/core/crypto.ts`, `src/server/routes/tools-routes.ts`): Implemented `RS384`, `RS512`, `ES384`, and `ES512` alongside `HS256/384/512`, `RS256`, and `ES256`, plus EC curve selection (`prime256v1`, `secp384r1`, `secp521r1`) on `/api/jwt/keypair`, achieving 100% parity with `docs/API_REFERENCE.md`.
+- **Consistent Hash Algorithms Across Core, CLI & API** (`src/core/crypto.ts`, `src/cli.ts`, `src/cli/help.ts`, `docs/API_REFERENCE.md`): Exported `HASH_ALGORITHMS` as a single source of truth so `blake2b512` and `blake2s256` work consistently across SDK, CLI (`devanvil hash`), HTTP API (`/api/crypto/hash`), and documentation.
+- **RFC 9110 `Accept-Encoding` Quality-Value Negotiation** (`src/server/app.ts`): Added `acceptsGzipEncoding()` to parse quality values (`q=0` explicitly rejects gzip even when `*` is present) for static UI assets and added `Vary: Accept-Encoding` to `304 Not Modified` responses.
+- **Non-Blocking Async Static Assets & HTTP Workspace Persistence** (`src/server/app.ts`, `src/server/workspace-store.ts`, `src/server/routes/{network,workspace}-routes.ts`): Replaced synchronous disk reads and `gzipSync` in `serveStaticUi` with `fs/promises` + async `gzip`, and added serialized async workspace flushing (`flushAsync()`) on HTTP mutation routes while keeping synchronous `WorkspaceStore` API backward-compatible for CLI/SDK callers.
+- **Accurate Plugin Authoring Guide & Verified Quick Start** (`docs/PLUGINS.md`, `tests/v214.test.ts`): Rewrote `docs/PLUGINS.md` to match `PluginLoader`'s actual `<pluginsDir>/<id>/{plugin.json,handler.js}` structure, `~/.devanvil/plugins` default path, and sandbox limits; added `tests/v214.test.ts` (8 comprehensive contract/security tests — **103 / 103 passing** across 19 suites).
+
 ## [2.1.3] - 2026-11-30
 
 ### Security Hardening

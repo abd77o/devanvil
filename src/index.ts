@@ -20,7 +20,7 @@ export * from './core/sql-explain.js';
 export * from './core/log-analyzer.js';
 export * from './core/contract-drift.js';
 export * from './core/oauth-protobuf.js';
-export { createDevAnvilServer, DEVANVIL_VERSION, type DevAnvilInstance, type DevAnvilServerOptions } from './server/app.js';
+export { acceptsGzipEncoding, createDevAnvilServer, DEVANVIL_VERSION, type DevAnvilInstance, type DevAnvilServerOptions } from './server/app.js';
 export {
   executeProxyRequest,
   executeSseStreamRequest,

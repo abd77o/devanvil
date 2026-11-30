@@ -8,7 +8,7 @@
 
 [![Live Playground](https://img.shields.io/badge/Live_Playground-Try_in_Browser-f59e0b?style=for-the-badge)](https://abd77o.github.io/devanvil/)
 [![npm](https://img.shields.io/npm/v/devanvil?style=for-the-badge&color=cb3837&label=npm)](https://www.npmjs.com/package/devanvil)
-[![Tests Passing](https://img.shields.io/badge/tests-95%2F95%20passing-10b981?style=for-the-badge)](tests/)
+[![Tests Passing](https://img.shields.io/badge/tests-103%2F103%20passing-10b981?style=for-the-badge)](tests/)
 [![Zero Runtime Deps](https://img.shields.io/badge/Runtime_Deps-0-10b981?style=for-the-badge)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
@@ -43,7 +43,7 @@ brew install abd77o/tap/devanvil && devanvil serve
 ### 3. التثبيت المحلي بسطر واحد (مثبّت على الإصدار مع تحقق SHA-256) أو عبر Docker المُحصّن
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/v2.1.3/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/v2.1.4/install.sh | bash
 # أو Docker (مع ملاحظة ربط Volume قابل للكتابة عند استخدام --workspace مع read_only: true):
 git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d
 ```
@@ -110,7 +110,7 @@ git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compos
   - يدعم حماية التوكن (`--auth-token auto` أو `DEVANVIL_AUTH_TOKEN`) بمقارنة زمنية ثابتة، مع نافذة مصادقة داخلية نظيفة (بدون `window.prompt`) ودعم `?token=` لبث Webhooks عبر SSE.
 - **حماية SSRF + تثبيت الـ IP المزدوج (Dual-Stack IPv6→IPv4 Pinning)**: يحظر الشبكات الخاصة و `169.254.169.254`، ويزيل `Authorization`/`Cookie` عند إعادة التوجيه عبر نطاقات مختلفة (RFC 9110) مع عرض تحذير واضح للمطور في API Studio.
 - **سقوف صارمة للذاكرة وحماية الاستقرار**: سقف `64 KB` لكل Webhook و `8 MB` إجماليًا مع إغلاق فوري لاتصالات SSE، سقف `256 KB` لمسارات Mock مع تنقيح تلقائي للأسرار في `recordAsMock`، سقف `4 MB` لمنع التضخم الأسي في Pipelines، دعم استيراد HAR حتى `25 MB`، وتنقيح استجابات الخطأ `500` دون تسريب مسارات النظام (مع `--verbose` لتسجيل التفاصيل في `stderr`).
-- **95/95 اختبار آلي ناجح** عبر 18 حزمة تشمل اختبارات اختراق أمني، تحصين وموثوقية، تحقق DOM/UI للـ 18 استوديو، وتكامل MCP و SSE و CLI و Playwright E2E.
+- **103/103 اختبار آلي ناجح** عبر 19 حزمة تشمل اختبارات اختراق أمني، تحصين وموثوقية، تحقق DOM/UI للـ 18 استوديو، وتكامل MCP و SSE و CLI و Playwright E2E.
 
 ### قياسات الأداء الحقيقية (`npm run bench`)
 

@@ -1,7 +1,19 @@
 import { createHmac, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
 import { safeJsonParse, timingSafeEqualStr } from './security.js';
 
-export type JwtAlgorithm = 'HS256' | 'HS384' | 'HS512' | 'RS256' | 'ES256';
+export type JwtAlgorithm = 'HS256' | 'HS384' | 'HS512' | 'RS256' | 'RS384' | 'RS512' | 'ES256' | 'ES384' | 'ES512';
+
+export const JWT_ALGORITHMS: readonly JwtAlgorithm[] = [
+  'HS256',
+  'HS384',
+  'HS512',
+  'RS256',
+  'RS384',
+  'RS512',
+  'ES256',
+  'ES384',
+  'ES512',
+];
 
 const HMAC_ALGOS: Record<string, string> = {
   HS256: 'sha256',
@@ -11,7 +23,11 @@ const HMAC_ALGOS: Record<string, string> = {
 
 const ASYMMETRIC_ALGOS: Record<string, { digest: string; dsaEncoding?: 'ieee-p1363' }> = {
   RS256: { digest: 'RSA-SHA256' },
+  RS384: { digest: 'RSA-SHA384' },
+  RS512: { digest: 'RSA-SHA512' },
   ES256: { digest: 'SHA256', dsaEncoding: 'ieee-p1363' },
+  ES384: { digest: 'SHA384', dsaEncoding: 'ieee-p1363' },
+  ES512: { digest: 'SHA512', dsaEncoding: 'ieee-p1363' },
 };
 
 const SENSITIVE_CLAIM_RE = /(pass(word|wd)?|secret|private[_-]?key|api[_-]?key|ssn|credit[_-]?card|cvv|pin)/i;
@@ -256,7 +272,7 @@ export function verifyJwt(
     };
   }
 
-  const allowed = options.allowedAlgorithms ?? (['HS256', 'HS384', 'HS512', 'RS256', 'ES256'] as JwtAlgorithm[]);
+  const allowed = options.allowedAlgorithms ?? ([...JWT_ALGORITHMS] as JwtAlgorithm[]);
   if (!allowed.includes(alg as JwtAlgorithm)) {
     return {
       valid: false,

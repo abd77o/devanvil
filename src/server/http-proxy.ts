@@ -18,6 +18,10 @@ export interface ProxyRequestInput {
   followRedirects?: boolean;
   /** When true, response body bytes are counted for throughput metrics but discarded from memory (used by Load Tester). */
   discardBody?: boolean;
+  /** Additional header names (case-insensitive) to strip on cross-origin redirects or HTTPS->HTTP downgrades. */
+  sensitiveRedirectHeaders?: string[];
+  /** Explicit opt-in to retain auth/credential headers across cross-origin redirects (default: false — fail-closed). */
+  forwardAuthHeadersOnCrossOriginRedirect?: boolean;
 }
 
 export interface ProxyResponseResult {
@@ -41,6 +45,37 @@ export interface ProxyResponseResult {
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_REDIRECTS = 5;
+
+const STANDARD_SENSITIVE_REDIRECT_HEADERS = new Set([
+  'authorization',
+  'cookie',
+  'proxy-authorization',
+  'x-api-key',
+  'api-key',
+  'apikey',
+  'x-auth-token',
+  'x-access-token',
+  'x-secret-key',
+  'x-session-token',
+  'x-csrf-token',
+  'x-xsrf-token',
+  'x-devanvil-token',
+  'x-functions-key',
+  'ocp-apim-subscription-key',
+  'private-token',
+]);
+
+const SENSITIVE_REDIRECT_HEADER_RE =
+  /(?:^|[-_])(api[-_]?key|apikey|auth|token|secret|password|credential|session|cookie|signature)(?:$|[-_])/i;
+
+function isSensitiveRedirectHeader(name: string, extraSensitive: Set<string>): boolean {
+  const lower = name.toLowerCase();
+  return (
+    STANDARD_SENSITIVE_REDIRECT_HEADERS.has(lower) ||
+    extraSensitive.has(lower) ||
+    SENSITIVE_REDIRECT_HEADER_RE.test(lower)
+  );
+}
 
 const STRIPPED_REQ_HEADERS = new Set([
   'host',
@@ -284,24 +319,35 @@ export async function executeProxyRequest(
         throw new Error(`Exceeded maximum redirect hops (${MAX_REDIRECTS})`);
       }
       const nextUrlObj = new URL(hopResult.headers['location']!, target.url);
-      // RFC 9110: always strip sensitive credentials when redirected across origins
-      if (nextUrlObj.origin !== target.url.origin) {
+      const originChanged = nextUrlObj.origin !== target.url.origin;
+      const protocolDowngrade = target.url.protocol === 'https:' && nextUrlObj.protocol === 'http:';
+      // Strip standard & custom credential headers on cross-origin redirects or HTTPS->HTTP downgrades unless explicitly opted in
+      if ((originChanged || protocolDowngrade) && !input.forwardAuthHeadersOnCrossOriginRedirect) {
+        const extraSensitive = new Set(
+          (input.sensitiveRedirectHeaders ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean),
+        );
         const filtered: Record<string, string> = {};
         const strippedNames: string[] = [];
         for (const [hk, hv] of Object.entries(activeHeaders)) {
-          const lower = hk.toLowerCase();
-          if (lower === 'authorization' || lower === 'cookie' || lower === 'proxy-authorization') {
+          if (isSensitiveRedirectHeader(hk, extraSensitive)) {
             strippedNames.push(hk);
           } else {
             filtered[hk] = hv;
           }
         }
         if (strippedNames.length > 0) {
+          const reason = protocolDowngrade
+            ? `HTTPS -> HTTP downgrade redirect (${target.url.origin} -> ${nextUrlObj.origin})`
+            : `cross-origin redirect (${target.url.origin} -> ${nextUrlObj.origin})`;
           warnings.push(
-            `Stripped ${strippedNames.join(', ')} header(s) on cross-origin redirect (${target.url.origin} -> ${nextUrlObj.origin}) per RFC 9110 security rules.`,
+            `Stripped ${strippedNames.join(', ')} header(s) on ${reason} per RFC 9110 credential protection rules.`,
           );
         }
         activeHeaders = filtered;
+      } else if (protocolDowngrade) {
+        warnings.push(
+          `Warning: redirect downgraded transport from HTTPS to plaintext HTTP (${target.url.origin} -> ${nextUrlObj.origin}) with credential forwarding enabled.`,
+        );
       }
       currentUrl = nextUrlObj.toString();
       if (hopResult.status === 303 || ((hopResult.status === 301 || hopResult.status === 302) && currentMethod === 'POST')) {

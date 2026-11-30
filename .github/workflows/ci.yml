@@ -81,7 +81,7 @@ jobs:
       - name: Dogfood DevAnvil Repo Secret Scanner (SARIF 2.1.0 + fail-closed gate)
         if: matrix.primary == true
         run: |
-          node dist/cli.js scan . --fail-on-findings
+          node dist/cli.js scan . --fail-on-findings --fail-on-incomplete
           node dist/cli.js scan . --sarif > devanvil-secrets.sarif
 
       - name: Upload SARIF report to GitHub Code Scanning

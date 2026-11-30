@@ -13,15 +13,17 @@ import {
 
 export type HashAlgorithm = 'sha256' | 'sha384' | 'sha512' | 'sha1' | 'md5' | 'blake2b512' | 'blake2s256';
 
-const ALLOWED_HASH_ALGOS = new Set<HashAlgorithm>([
+export const HASH_ALGORITHMS: readonly HashAlgorithm[] = [
+  'md5',
+  'sha1',
   'sha256',
   'sha384',
   'sha512',
-  'sha1',
-  'md5',
   'blake2b512',
   'blake2s256',
-]);
+];
+
+const ALLOWED_HASH_ALGOS = new Set<HashAlgorithm>(HASH_ALGORITHMS);
 
 export interface HashResult {
   algorithm: HashAlgorithm;
@@ -179,7 +181,11 @@ function formatCrackTime(entropyBits: number): string {
 }
 
 export function generatePassword(options: PasswordOptions = {}): PasswordResult {
-  const length = Math.min(Math.max(Math.floor(options.length ?? 20), 6), 128);
+  const rawLength = options.length ?? 20;
+  if (typeof rawLength !== 'number' || !Number.isFinite(rawLength) || !Number.isInteger(rawLength) || rawLength < 1) {
+    throw new Error(`Invalid password length: expected a positive finite integer, got ${String(options.length)}`);
+  }
+  const length = Math.min(Math.max(rawLength, 6), 128);
   const excludeAmbiguous = Boolean(options.excludeAmbiguous);
   const stripAmb = (s: string) => (excludeAmbiguous ? s.replace(/[0O1lI|`'"]/g, '') : s);
 
@@ -276,7 +282,10 @@ export function generateUlid(nowMs = Date.now()): string {
 const NANOID_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-';
 
 export function generateNanoId(size = 21): string {
-  const len = Math.min(Math.max(Math.floor(size), 4), 128);
+  if (typeof size !== 'number' || !Number.isFinite(size) || !Number.isInteger(size) || size < 1) {
+    throw new Error(`Invalid NanoID size: expected a positive finite integer, got ${String(size)}`);
+  }
+  const len = Math.min(Math.max(size, 4), 128);
   let out = '';
   for (let i = 0; i < len; i++) {
     out += NANOID_ALPHABET[randomInt(0, NANOID_ALPHABET.length)]!;
@@ -290,9 +299,12 @@ export function generateApiKey(prefix = 'da_live'): string {
   return `${cleanPrefix}_${token}`;
 }
 
-export function generateAsymmetricKeyPair(type: 'rsa' | 'ec' = 'ec'): {
+export function generateAsymmetricKeyPair(
+  type: 'rsa' | 'ec' = 'ec',
+  curve: 'prime256v1' | 'secp384r1' | 'secp521r1' = 'prime256v1',
+): {
   type: 'rsa' | 'ec';
-  algorithmHint: 'RS256' | 'ES256';
+  algorithmHint: 'RS256' | 'ES256' | 'ES384' | 'ES512';
   publicKeyPem: string;
   privateKeyPem: string;
 } {
@@ -304,10 +316,16 @@ export function generateAsymmetricKeyPair(type: 'rsa' | 'ec' = 'ec'): {
     });
     return { type: 'rsa', algorithmHint: 'RS256', publicKeyPem: publicKey, privateKeyPem: privateKey };
   }
+  const curveToAlg: Record<'prime256v1' | 'secp384r1' | 'secp521r1', 'ES256' | 'ES384' | 'ES512'> = {
+    prime256v1: 'ES256',
+    secp384r1: 'ES384',
+    secp521r1: 'ES512',
+  };
+  const namedCurve = curve in curveToAlg ? curve : 'prime256v1';
   const { publicKey, privateKey } = generateKeyPairSync('ec', {
-    namedCurve: 'prime256v1',
+    namedCurve,
     publicKeyEncoding: { type: 'spki', format: 'pem' },
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   });
-  return { type: 'ec', algorithmHint: 'ES256', publicKeyPem: publicKey, privateKeyPem: privateKey };
+  return { type: 'ec', algorithmHint: curveToAlg[namedCurve], publicKeyPem: publicKey, privateKeyPem: privateKey };
 }

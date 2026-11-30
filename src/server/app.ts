@@ -1,11 +1,53 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import * as http from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+
+const gzipAsync = promisify(gzip);
+
+/**
+ * RFC 9110 §12.5.3 Accept-Encoding quality-value parser for gzip/x-gzip.
+ * Explicitly respects q=0 rejections (e.g. `gzip;q=0` or `gzip;q=0, *;q=1`).
+ */
+export function acceptsGzipEncoding(header: string | undefined): boolean {
+  if (!header) return false;
+  let gzipQ: number | undefined;
+  let wildcardQ: number | undefined;
+
+  for (const part of header.split(',')) {
+    const segments = part.trim().split(';').map((s) => s.trim()).filter(Boolean);
+    if (segments.length === 0) continue;
+    const coding = segments[0]!.toLowerCase();
+    let q = 1;
+    let validQ = true;
+    for (let i = 1; i < segments.length; i++) {
+      const m = /^q\s*=\s*(.+)$/i.exec(segments[i]!);
+      if (!m) continue;
+      const rawQ = m[1]!.trim();
+      if (!/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(rawQ)) {
+        validQ = false;
+        break;
+      }
+      q = Number(rawQ);
+    }
+    if (!validQ) continue;
+    if (coding === 'gzip' || coding === 'x-gzip') {
+      gzipQ = gzipQ === undefined ? q : Math.max(gzipQ, q);
+    } else if (coding === '*') {
+      wildcardQ = wildcardQ === undefined ? q : Math.max(wildcardQ, q);
+    }
+  }
+
+  if (gzipQ !== undefined) return gzipQ > 0;
+  if (wildcardQ !== undefined) return wildcardQ > 0;
+  return false;
+}
 import {
   assertSafeChannelName,
   isHostAllowed,
@@ -190,7 +232,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     allowFilesystemTools: isLoopbackBindHost(bindHost) || Boolean(authToken),
   };
 
-  const workspaceStore = new WorkspaceStore(options.workspaceFile);
+  const workspaceStore = new WorkspaceStore(options.workspaceFile, { deferPersist: true });
   const savedMocks = workspaceStore.getSnapshot().mockRoutes;
   const mockStore = new MockStore(savedMocks.length === 0);
   if (savedMocks.length > 0) {
@@ -467,7 +509,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       sendJson(res, 405, { error: 'Method Not Allowed' }, denyIframe);
       return;
     }
-    serveStaticUi(rawUrl, pathname, req, res);
+    await serveStaticUi(rawUrl, pathname, req, res);
   }
 
   async function handleApiRoute(
@@ -533,20 +575,21 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     sendJson(res, 404, { error: `Unknown API endpoint: ${method} ${pathname}` }, denyIframe);
   }
 
-  function buildAssetEntry(key: string, raw: Buffer, mtimeMs: number): CachedAsset {
+  async function buildAssetEntry(key: string, raw: Buffer, mtimeMs: number): Promise<CachedAsset> {
     const ext = extname(key).toLowerCase();
     const etag = `"${createHash('sha256').update(raw).digest('base64url').slice(0, 20)}"`;
+    const gzipped = COMPRESSIBLE_EXTS.has(ext) && raw.length > 512 ? await gzipAsync(raw) : undefined;
     return {
       mtimeMs,
       mime: MIME_TYPES[ext] ?? 'application/octet-stream',
       etag,
       raw,
       isHtml: ext === '.html',
-      ...(COMPRESSIBLE_EXTS.has(ext) && raw.length > 512 ? { gzipped: gzipSync(raw) } : {}),
+      ...(gzipped ? { gzipped } : {}),
     };
   }
 
-  function loadAsset(relPath: string): CachedAsset | null {
+  async function loadAsset(relPath: string): Promise<CachedAsset | null> {
     // Prefer embedded Node SEA assets when running as a standalone binary
     if (sea && typeof sea.getRawAsset === 'function') {
       const seaKey = `ui/${relPath}`;
@@ -554,7 +597,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       if (cached) return cached;
       try {
         const ab = sea.getRawAsset(seaKey);
-        const entry = buildAssetEntry(relPath, Buffer.from(ab), 0);
+        const entry = await buildAssetEntry(relPath, Buffer.from(ab), 0);
         assetCache.set(seaKey, entry);
         return entry;
       } catch {
@@ -564,19 +607,26 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
 
     const fullPath = resolve(uiRoot, relPath);
     if (fullPath !== uiRoot && !fullPath.startsWith(uiRoot + sep)) return null;
-    if (!existsSync(fullPath) || !statSync(fullPath).isFile()) return null;
-    const realFile = realpathSync(fullPath);
-    if (realFile !== realUiRoot && !realFile.startsWith(realUiRoot + sep)) return null;
+    let realFile: string;
+    let st: Awaited<ReturnType<typeof stat>>;
+    try {
+      realFile = await realpath(fullPath);
+      if (realFile !== realUiRoot && !realFile.startsWith(realUiRoot + sep)) return null;
+      st = await stat(realFile);
+      if (!st.isFile()) return null;
+    } catch {
+      return null;
+    }
 
-    const st = statSync(realFile);
     const existing = assetCache.get(realFile);
     if (existing && existing.mtimeMs === st.mtimeMs) return existing;
-    const entry = buildAssetEntry(realFile, readFileSync(realFile), st.mtimeMs);
+    const raw = await readFile(realFile);
+    const entry = await buildAssetEntry(realFile, raw, st.mtimeMs);
     assetCache.set(realFile, entry);
     return entry;
   }
 
-  function serveStaticUi(rawUrl: string, pathname: string, req: IncomingMessage, res: ServerResponse): void {
+  async function serveStaticUi(rawUrl: string, pathname: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const rawPathPart = rawUrl.split('?')[0] ?? '/';
     if (rawPathPart.includes('\0') || pathname.includes('\0')) {
       sendJson(res, 400, { error: 'Invalid path' }, denyIframe);
@@ -599,7 +649,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     }
 
     const relPath = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
-    const asset = loadAsset(relPath);
+    const asset = await loadAsset(relPath);
     if (!asset) {
       sendJson(res, 404, { error: 'Not Found' }, denyIframe);
       return;
@@ -608,12 +658,16 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     applySecurityHeaders(res, denyIframe);
 
     if (req.headers['if-none-match'] === asset.etag) {
-      res.writeHead(304, { ETag: asset.etag });
+      res.writeHead(304, { ETag: asset.etag, Vary: 'Accept-Encoding' });
       res.end();
       return;
     }
 
-    const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''));
+    const acceptsGzip = acceptsGzipEncoding(
+      Array.isArray(req.headers['accept-encoding'])
+        ? req.headers['accept-encoding'].join(', ')
+        : req.headers['accept-encoding'],
+    );
     const useGzip = Boolean(acceptsGzip && asset.gzipped);
     const body = useGzip ? asset.gzipped! : asset.raw;
 
@@ -651,8 +705,9 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
           resolveStart({ host: bindHost, port: actualPort, url: `http://${displayHost}:${actualPort}` });
         });
       }),
-    stop: () =>
-      new Promise((resolveStop, rejectStop) => {
+    stop: async () => {
+      await workspaceStore.flushAsync().catch(() => {});
+      await new Promise<void>((resolveStop, rejectStop) => {
         // Close all active SSE webhook streams first so server.close() never hangs on SIGINT/SIGTERM
         webhookStore.closeAllStreams();
         if (!server.listening) {
@@ -679,6 +734,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
         if (typeof server.closeIdleConnections === 'function') {
           server.closeIdleConnections();
         }
-      }),
+      });
+    },
   };
 }

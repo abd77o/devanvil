@@ -190,7 +190,11 @@ export async function handleToolRoutes(
   }
   if (method === 'POST' && pathname === '/api/jwt/keypair') {
     const body = await readJsonBody(req);
-    sendJson(res, 200, generateAsymmetricKeyPair(body.type === 'rsa' ? 'rsa' : 'ec'), denyIframe);
+    const curve =
+      body.curve === 'secp384r1' || body.curve === 'secp521r1' || body.curve === 'prime256v1'
+        ? body.curve
+        : 'prime256v1';
+    sendJson(res, 200, generateAsymmetricKeyPair(body.type === 'rsa' ? 'rsa' : 'ec', curve), denyIframe);
     return true;
   }
 

@@ -35,7 +35,7 @@ When you run `devanvil serve` (default `http://127.0.0.1:4321`), DevAnvil expose
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `POST` | `/api/proxy` | SSRF-guarded & dual-stack IP-pinned HTTP/HTTPS proxy with env interpolation, timings, `warnings` on cross-origin credential stripping, and optional `recordAsMock: true` (redacted & 256 KB capped). |
+| `POST` | `/api/proxy` | SSRF-guarded & dual-stack IP-pinned HTTP/HTTPS proxy with env interpolation, timings, cross-origin & HTTPS→HTTP stripping of standard + custom credential headers (`Authorization`, `Cookie`, `X-API-Key`, `*-Token`, `*-Secret`, plus configurable `sensitiveRedirectHeaders` / opt-in `forwardAuthHeadersOnCrossOriginRedirect`), `warnings`, and optional `recordAsMock: true` (redacted & 256 KB capped). |
 | `POST` | `/api/proxy/sse` | Live Server-Sent Events (SSE) stream inspector with TTFT and event capture. |
 | `POST` | `/api/proxy/ws` | Live RFC 6455 WebSocket probe (send/receive frames, dual-stack pinned). |
 | `POST` | `/api/graphql` | GraphQL query execution & schema introspection helper over the SSRF-guarded proxy. |
@@ -91,7 +91,7 @@ When you run `devanvil serve` (default `http://127.0.0.1:4321`), DevAnvil expose
 | Method | Path | Description |
 | --- | --- | --- |
 | `POST` | `/api/encode` | Encode or decode text (`base64`, `base64url`, `hex`, `url`, `html`, `unicode`, `binary`, `rot13`, `gzip-base64`, `deflate-base64`). |
-| `POST` | `/api/crypto/hash` | Compute cryptographic hashes & HMACs (`md5`, `sha1`, `sha256`, `sha384`, `sha512`, `blake2b512`). |
+| `POST` | `/api/crypto/hash` | Compute cryptographic hashes & HMACs (`md5`, `sha1`, `sha256`, `sha384`, `sha512`, `blake2b512`, `blake2s256`). |
 | `POST` | `/api/crypto/aes` | Encrypt or decrypt text using AES-256-GCM + scrypt KDF. |
 | `POST` | `/api/crypto/kdf` | Derive keys using `scrypt` or `pbkdf2`. |
 | `POST` | `/api/crypto/password` | Generate CSPRNG passwords with pool guarantees & entropy scoring. |
@@ -99,7 +99,7 @@ When you run `devanvil serve` (default `http://127.0.0.1:4321`), DevAnvil expose
 | `POST` | `/api/jwt/decode` | Decode and security-audit a JWT (flags `alg: none`, missing `exp`, sensitive claims). |
 | `POST` | `/api/jwt/sign` | Sign a JWT (`HS256/384/512`, `RS256/384/512`, `ES256/384/512`). |
 | `POST` | `/api/jwt/verify` | Verify a JWT signature & claims (blocks `alg: none` & PEM-as-HMAC confusion). |
-| `POST` | `/api/jwt/keypair` | Generate RSA or ECDSA PEM key pairs for local testing. |
+| `POST` | `/api/jwt/keypair` | Generate RSA (`2048`-bit) or ECDSA (`prime256v1` / `secp384r1` / `secp521r1` via `curve`) PEM key pairs for local testing. |
 | `POST` | `/api/convert` | Convert between JSON, YAML, TOML, XML, CSV, Query, TypeScript interfaces, and JSON Schema. |
 | `POST` | `/api/jsonpath` | Evaluate JSONPath queries against JSON payloads. |
 | `POST` | `/api/sql/format` | Format SQL queries while preserving string literals and comments. |

@@ -137,12 +137,16 @@ const KNOWN_WORKSPACE_KEYS = new Set([
 export class WorkspaceStore {
   private readonly filePath?: string;
   private readonly localSecretsPath?: string;
+  private readonly deferPersist: boolean;
+  private dirty = false;
+  private persistChain: Promise<void> = Promise.resolve();
   private localEnvOverrides: Record<string, Record<string, string>> = Object.create(null);
   private extraFields: Record<string, unknown> = {};
   private data: DevAnvilWorkspaceData;
 
-  constructor(filePath?: string) {
+  constructor(filePath?: string, options?: { deferPersist?: boolean }) {
     this.filePath = filePath ? path.resolve(filePath) : undefined;
+    this.deferPersist = Boolean(options?.deferPersist);
     if (this.filePath) {
       const ext = path.extname(this.filePath);
       const base = ext ? this.filePath.slice(0, -ext.length) : this.filePath;
@@ -565,7 +569,34 @@ export class WorkspaceStore {
 
   private touchAndPersist(): void {
     this.data.updatedAt = new Date().toISOString();
+    if (this.deferPersist) {
+      this.dirty = true;
+      return;
+    }
     this.persistToDisk();
+  }
+
+  public async flushAsync(): Promise<void> {
+    if (!this.filePath || !this.dirty) return;
+    this.dirty = false;
+    const payload = `${JSON.stringify({ ...this.extraFields, ...this.data }, null, 2)}\n`;
+    const filePath = this.filePath;
+    const run = async () => {
+      const dir = path.dirname(filePath);
+      await fs.promises.mkdir(dir, { recursive: true });
+      const suffix = crypto.randomBytes(6).toString('hex');
+      const tmpPath = `${filePath}.${process.pid}.${suffix}.tmp`;
+      try {
+        await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+        await fs.promises.rename(tmpPath, filePath);
+      } catch (err) {
+        await fs.promises.unlink(tmpPath).catch(() => {});
+        throw err;
+      }
+    };
+    const next = this.persistChain.then(run, run);
+    this.persistChain = next.catch(() => {});
+    return next;
   }
 
   private loadFromDisk(filePath: string): void {

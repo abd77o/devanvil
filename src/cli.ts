@@ -13,6 +13,7 @@ import {
   generateUlid,
   generateUuidV4,
   generateUuidV7,
+  HASH_ALGORITHMS,
   hashText,
   hmacText,
   type HashAlgorithm,
@@ -34,7 +35,15 @@ import { analyzeEnvFile, formatSecretsAsSarif, scanDirectory, scanGitStaged, sca
 import { isLoopbackBindHost, safeJsonParse } from './core/security.js';
 import { analyzeSqlExplain } from './core/sql-explain.js';
 import { inspectPemCertificates, inspectRemoteTls } from './core/tls.js';
-import { c, parseArgs, parseHeaderFlags, readStdinIfPiped, readTextOrFile } from './cli/args.js';
+import {
+  c,
+  parseArgs,
+  parseHeaderFlags,
+  parseStrictIntFlag,
+  parseStrictNumberFlag,
+  readStdinIfPiped,
+  readTextOrFile,
+} from './cli/args.js';
 import { printHelp } from './cli/help.js';
 import { createDevAnvilServer, DEVANVIL_VERSION } from './server/app.js';
 import { executeLoadTest } from './server/load-tester.js';
@@ -59,7 +68,11 @@ async function main(): Promise<void> {
   }
 
   if (!cmd || cmd === 'serve') {
-    const port = Number(flags.port ?? flags.p ?? process.env.PORT ?? 4321);
+    const port = parseStrictIntFlag(flags.port ?? flags.p ?? process.env.PORT, 'port', {
+      defaultValue: 4321,
+      min: 0,
+      max: 65535,
+    });
     const host = String(flags.host ?? flags.H ?? process.env.HOST ?? '127.0.0.1');
     const allowPrivateProxy = Boolean(flags['allow-private-proxy'] || process.env.DEVANVIL_ALLOW_PRIVATE_PROXY === '1');
     const rawEnvAllow =
@@ -196,7 +209,10 @@ async function main(): Promise<void> {
       variables: chosenEnv?.variables ?? {},
       processEnv: process.env,
       allowPrivate: Boolean(flags['allow-private'] || flags['allow-private-proxy']),
-      timeoutMs: flags.timeout ? Number(flags.timeout) : undefined,
+      timeoutMs:
+        flags.timeout !== undefined
+          ? parseStrictIntFlag(flags.timeout, 'timeout', { min: 100, max: 120_000 })
+          : undefined,
       stopOnFailure: Boolean(flags['stop-on-failure']),
     });
 
@@ -223,7 +239,10 @@ async function main(): Promise<void> {
       return;
     }
     const report = await inspectRemoteTls(target, {
-      port: flags.port ? Number(flags.port) : undefined,
+      port:
+        flags.port !== undefined
+          ? parseStrictIntFlag(flags.port, 'port', { min: 1, max: 65535 })
+          : undefined,
       allowPrivate: Boolean(flags['allow-private'] || flags['allow-private-proxy']),
     });
     console.log(JSON.stringify(report, null, 2));
@@ -236,20 +255,22 @@ async function main(): Promise<void> {
     if (!targetUrl) {
       throw new Error('Usage: devanvil load <url> [-c 10] [-n 50] [--method GET] [--header "K: V"] [--max-p95 250] [--min-rps 20] [--allow-private]');
     }
-    const maxP95Ms = flags['max-p95'] !== undefined ? Number(flags['max-p95']) : undefined;
-    const minRps = flags['min-rps'] !== undefined ? Number(flags['min-rps']) : undefined;
-    const maxErrorRatePct = flags['max-error-rate'] !== undefined ? Number(flags['max-error-rate']) : undefined;
+    const maxP95Ms = parseStrictNumberFlag(flags['max-p95'], 'max-p95', { min: 0.1, max: 600_000 });
+    const minRps = parseStrictNumberFlag(flags['min-rps'], 'min-rps', { min: 0, max: 1_000_000 });
+    const maxErrorRatePct = parseStrictNumberFlag(flags['max-error-rate'], 'max-error-rate', { min: 0, max: 100 });
     const hasThresholds = maxP95Ms !== undefined || minRps !== undefined || maxErrorRatePct !== undefined;
     const headerEntries = [...(multiFlags.header ?? []), ...(multiFlags.H ?? [])];
     const headers = headerEntries.length > 0 ? parseHeaderFlags(headerEntries) : undefined;
+    const totalRequests = parseStrictIntFlag(flags.n ?? flags.requests, 'requests', { defaultValue: 50, min: 1, max: 1000 });
+    const concurrency = parseStrictIntFlag(flags.c ?? flags.concurrency, 'concurrency', { defaultValue: 10, min: 1, max: 50 });
 
     const report = await executeLoadTest(
       {
         method: String(flags.method ?? flags.m ?? 'GET'),
         url: targetUrl,
         ...(headers ? { headers } : {}),
-        totalRequests: Number(flags.n ?? flags.requests ?? 50),
-        concurrency: Number(flags.c ?? flags.concurrency ?? 10),
+        totalRequests,
+        concurrency,
         body: typeof flags.body === 'string' ? flags.body : undefined,
         ...(hasThresholds ? { thresholds: { maxP95Ms, minRps, maxErrorRatePct } } : {}),
       },
@@ -272,7 +293,7 @@ async function main(): Promise<void> {
     }
     const spec = readFileSync(specFile, 'utf8');
     const body = await readTextOrFile(positionals[4]);
-    const status = flags.status !== undefined ? Number(flags.status) : 200;
+    const status = parseStrictIntFlag(flags.status, 'status', { defaultValue: 200, min: 100, max: 599 });
     const report = checkOpenApiContractDrift({ spec, method: reqMethod, path: reqPath, status, body });
     console.log(JSON.stringify(report, null, 2));
     if (!report.compatible) process.exitCode = 1;
@@ -280,8 +301,10 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'pkce') {
+    const verifierLength =
+      flags.length !== undefined ? parseStrictIntFlag(flags.length, 'length', { min: 43, max: 128 }) : undefined;
     const bundle = generatePkceBundle({
-      verifierLength: flags.length !== undefined ? Number(flags.length) : undefined,
+      verifierLength,
       authorizationEndpoint: typeof flags.endpoint === 'string' ? flags.endpoint : undefined,
       clientId: typeof flags['client-id'] === 'string' ? flags['client-id'] : undefined,
       redirectUri: typeof flags['redirect-uri'] === 'string' ? flags['redirect-uri'] : undefined,
@@ -359,10 +382,7 @@ async function main(): Promise<void> {
     const raw = await readTextOrFile(positionals[1]);
     const parsed = parseOpenApiSpec(raw);
     if (flags.serve) {
-      const port = Number(flags.port ?? flags.p ?? 4321);
-      if (!Number.isInteger(port) || port < 0 || port > 65535) {
-        throw new Error(`Invalid port: ${port}`);
-      }
+      const port = parseStrictIntFlag(flags.port ?? flags.p, 'port', { defaultValue: 4321, min: 0, max: 65535 });
       const host = String(flags.host ?? flags.H ?? '127.0.0.1');
       const app = createDevAnvilServer({ host, port });
       const routes = openApiToMockRoutes(parsed);
@@ -392,27 +412,59 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'scan') {
+    const failOnIncomplete = Boolean(flags['fail-on-incomplete'] || flags.strict);
+    const maxFiles =
+      flags['max-files'] !== undefined
+        ? parseStrictIntFlag(flags['max-files'], 'max-files', { min: 1, max: 10_000 })
+        : undefined;
+    const maxDepth =
+      flags['max-depth'] !== undefined
+        ? parseStrictIntFlag(flags['max-depth'], 'max-depth', { min: 0, max: 100 })
+        : undefined;
+    const maxFileBytes =
+      flags['max-file-bytes'] !== undefined
+        ? parseStrictIntFlag(flags['max-file-bytes'], 'max-file-bytes', { min: 1024, max: 2_000_000 })
+        : undefined;
+
     if (flags.staged) {
-      const stagedRes = scanGitStaged(positionals[1] || '.', { checkHighEntropy: !flags['no-entropy'] });
+      const stagedRes = scanGitStaged(positionals[1] || '.', {
+        checkHighEntropy: !flags['no-entropy'],
+        maxFileBytes,
+      });
       if (flags.sarif) {
         console.log(JSON.stringify(formatSecretsAsSarif(stagedRes.findings, VERSION), null, 2));
       } else {
         console.log(JSON.stringify(stagedRes, null, 2));
       }
-      if (!stagedRes.clean && !flags['no-fail']) {
+      if (stagedRes.incomplete) {
+        console.error(
+          `${c.amber('Warning:')} Staged secret scan was incomplete (${stagedRes.incompleteReasons.join(', ')}).${failOnIncomplete ? ' Failing due to --fail-on-incomplete.' : ' Pass --fail-on-incomplete to fail closed.'}`,
+        );
+      }
+      if ((!stagedRes.clean || (failOnIncomplete && stagedRes.incomplete)) && !flags['no-fail']) {
         process.exitCode = 1;
       }
       return;
     }
     const target = positionals[1];
     if (target && existsSync(target) && statSync(target).isDirectory()) {
-      const dirRes = scanDirectory(target, { checkHighEntropy: !flags['no-entropy'] });
+      const dirRes = scanDirectory(target, {
+        checkHighEntropy: !flags['no-entropy'],
+        maxFiles,
+        maxDepth,
+        maxFileBytes,
+      });
       if (flags.sarif) {
         console.log(JSON.stringify(formatSecretsAsSarif(dirRes.findings, VERSION), null, 2));
       } else {
         console.log(JSON.stringify(dirRes, null, 2));
       }
-      if (!dirRes.clean && !flags['no-fail']) {
+      if (dirRes.incomplete) {
+        console.error(
+          `${c.amber('Warning:')} Directory secret scan was incomplete (${dirRes.incompleteReasons.join(', ')}).${failOnIncomplete ? ' Failing due to --fail-on-incomplete.' : ' Pass --fail-on-incomplete to fail closed.'}`,
+        );
+      }
+      if ((!dirRes.clean || (failOnIncomplete && dirRes.incomplete)) && !flags['no-fail']) {
         process.exitCode = 1;
       }
       return;
@@ -471,7 +523,8 @@ async function main(): Promise<void> {
       const payloadRaw = positionals[2] || stdin.trim() || '{}';
       const secret = String(flags.secret ?? flags.s ?? '');
       const alg = String(flags.alg ?? 'HS256') as JwtAlgorithm;
-      const exp = flags.exp ? Number(flags.exp) : undefined;
+      const exp =
+        flags.exp !== undefined ? parseStrictIntFlag(flags.exp, 'exp', { min: 1, max: 315_360_000 }) : undefined;
       const payload = safeJsonParse<Record<string, unknown>>(payloadRaw);
       console.log(signJwt(payload, secret, { alg, expiresInSeconds: exp }));
       return;
@@ -502,9 +555,9 @@ async function main(): Promise<void> {
 
   if (cmd === 'hash') {
     const algo = (positionals[1] ?? 'sha256') as HashAlgorithm;
-    const validAlgos = new Set(['md5', 'sha1', 'sha256', 'sha384', 'sha512']);
+    const validAlgos = new Set<string>(HASH_ALGORITHMS);
     if (!validAlgos.has(algo)) {
-      throw new Error(`Unsupported hash algorithm: ${algo}`);
+      throw new Error(`Unsupported hash algorithm: ${algo}. Supported: ${HASH_ALGORITHMS.join(', ')}`);
     }
     const input = positionals[2] ?? (await readStdinIfPiped());
     const secret = flags.secret ? String(flags.secret) : undefined;
@@ -532,11 +585,15 @@ async function main(): Promise<void> {
 
   if (cmd === 'id' || cmd === 'uuid') {
     const kind = positionals[1] ?? (flags.v4 ? 'uuidv4' : 'uuidv7');
-    const count = Math.min(Math.max(Number(flags.count ?? flags.n ?? 1), 1), 100);
+    const count = parseStrictIntFlag(flags.count ?? flags.n, 'count', { defaultValue: 1, min: 1, max: 100 });
+    const nanoSize =
+      kind === 'nanoid'
+        ? parseStrictIntFlag(flags.size, 'size', { defaultValue: 21, min: 4, max: 128 })
+        : 21;
     for (let i = 0; i < count; i++) {
       if (kind === 'uuidv4' || kind === 'v4') console.log(generateUuidV4());
       else if (kind === 'ulid') console.log(generateUlid());
-      else if (kind === 'nanoid') console.log(generateNanoId(Number(flags.size ?? 21)));
+      else if (kind === 'nanoid') console.log(generateNanoId(nanoSize));
       else if (kind === 'apikey') console.log(generateApiKey(String(flags.prefix ?? 'da_live')));
       else console.log(generateUuidV7());
     }
@@ -544,8 +601,8 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'password') {
-    const count = Math.min(Math.max(Number(flags.count ?? flags.n ?? 1), 1), 20);
-    const length = Number(flags.length ?? flags.l ?? 20);
+    const count = parseStrictIntFlag(flags.count ?? flags.n, 'count', { defaultValue: 1, min: 1, max: 20 });
+    const length = parseStrictIntFlag(flags.length ?? flags.l, 'length', { defaultValue: 20, min: 6, max: 128 });
     for (let i = 0; i < count; i++) {
       const res = generatePassword({
         length,
@@ -559,7 +616,7 @@ async function main(): Promise<void> {
 
   if (cmd === 'cron') {
     const expr = positionals[1] ?? '*/15 * * * *';
-    const next = Number(flags.next ?? flags.n ?? 5);
+    const next = parseStrictIntFlag(flags.next ?? flags.n, 'next', { defaultValue: 5, min: 1, max: 100 });
     const res = getNextCronRuns(expr, next);
     if (flags.json) {
       console.log(JSON.stringify(res, null, 2));

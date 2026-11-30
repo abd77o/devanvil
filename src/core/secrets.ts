@@ -348,12 +348,16 @@ export interface SkippedFileEntry {
   reason: SkipReason;
 }
 
+export type IncompleteScanReason = 'oversized' | 'unreadable' | 'unreadableDirectory' | 'maxFiles' | 'maxDepth';
+
 export interface DirectoryScanResult {
   rootDir: string;
   scannedFiles: number;
   skippedFiles: number;
   skippedReasons: Record<SkipReason, number>;
   skippedDetails: SkippedFileEntry[];
+  incomplete: boolean;
+  incompleteReasons: IncompleteScanReason[];
   clean: boolean;
   totalFindings: number;
   summary: { critical: number; high: number; medium: number };
@@ -416,15 +420,28 @@ function loadIgnoreMatchers(rootDir: string, respectGitignore: boolean): RegExp[
 
 export function scanDirectory(
   targetDir: string,
-  options?: { maxFiles?: number; maxFileBytes?: number; checkHighEntropy?: boolean; respectGitignore?: boolean },
+  options?: { maxFiles?: number; maxDepth?: number; maxFileBytes?: number; checkHighEntropy?: boolean; respectGitignore?: boolean },
 ): DirectoryScanResult {
   const rootDir = path.resolve(targetDir);
   if (!fs.existsSync(rootDir)) {
     throw new Error(`Directory not found: ${targetDir}`);
   }
   const stat = fs.statSync(rootDir);
-  const maxFiles = Math.min(Math.max(options?.maxFiles ?? 2000, 1), 10_000);
-  const maxFileBytes = Math.min(Math.max(options?.maxFileBytes ?? DEFAULT_SCAN_MAX_CHARS, 1024), HARD_MAX_SCAN_CHARS);
+  const rawMaxFiles = options?.maxFiles ?? 2000;
+  if (!Number.isFinite(rawMaxFiles) || rawMaxFiles < 1) {
+    throw new Error(`Invalid maxFiles option: ${String(options?.maxFiles)}`);
+  }
+  const maxFiles = Math.min(Math.max(Math.floor(rawMaxFiles), 1), 10_000);
+  const rawMaxDepth = options?.maxDepth ?? 20;
+  if (!Number.isFinite(rawMaxDepth) || rawMaxDepth < 0) {
+    throw new Error(`Invalid maxDepth option: ${String(options?.maxDepth)}`);
+  }
+  const maxDepth = Math.min(Math.max(Math.floor(rawMaxDepth), 0), 100);
+  const rawMaxFileBytes = options?.maxFileBytes ?? DEFAULT_SCAN_MAX_CHARS;
+  if (!Number.isFinite(rawMaxFileBytes) || rawMaxFileBytes < 1) {
+    throw new Error(`Invalid maxFileBytes option: ${String(options?.maxFileBytes)}`);
+  }
+  const maxFileBytes = Math.min(Math.max(Math.floor(rawMaxFileBytes), 1024), HARD_MAX_SCAN_CHARS);
   const respectGitignore = options?.respectGitignore !== false;
 
   const findings: DirectorySecretFinding[] = [];
@@ -463,6 +480,8 @@ export function scanDirectory(
       skippedFiles,
       skippedReasons,
       skippedDetails,
+      incomplete: false,
+      incompleteReasons: [],
       clean: findings.length === 0,
       totalFindings: findings.length,
       summary: res.summary,
@@ -471,18 +490,32 @@ export function scanDirectory(
   }
 
   const ignorePatterns = loadIgnoreMatchers(rootDir, respectGitignore);
+  const incompleteReasonSet = new Set<IncompleteScanReason>();
 
   function walk(currentDir: string, depth: number): void {
-    if (depth > 20 || scannedFiles >= maxFiles) return;
+    if (depth > maxDepth) {
+      incompleteReasonSet.add('maxDepth');
+      return;
+    }
+    if (scannedFiles >= maxFiles) {
+      incompleteReasonSet.add('maxFiles');
+      return;
+    }
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(currentDir, { withFileTypes: true });
     } catch {
+      const relDir = path.relative(rootDir, currentDir).split(path.sep).join('/') || '.';
+      recordSkip(relDir, 'unreadable');
+      incompleteReasonSet.add('unreadableDirectory');
       return;
     }
 
     for (const entry of entries) {
-      if (scannedFiles >= maxFiles) break;
+      if (scannedFiles >= maxFiles) {
+        incompleteReasonSet.add('maxFiles');
+        break;
+      }
       const fullPath = path.join(currentDir, entry.name);
       const relPosix = path.relative(rootDir, fullPath).split(path.sep).join('/');
 
@@ -524,6 +557,7 @@ export function scanDirectory(
         fileStat = fs.statSync(fullPath);
       } catch {
         recordSkip(relPosix, 'unreadable');
+        incompleteReasonSet.add('unreadable');
         continue;
       }
       if (fileStat.size === 0) {
@@ -532,6 +566,7 @@ export function scanDirectory(
       }
       if (fileStat.size > maxFileBytes) {
         recordSkip(relPosix, 'oversized');
+        incompleteReasonSet.add('oversized');
         continue;
       }
 
@@ -540,6 +575,7 @@ export function scanDirectory(
         buf = fs.readFileSync(fullPath);
       } catch {
         recordSkip(relPosix, 'unreadable');
+        incompleteReasonSet.add('unreadable');
         continue;
       }
       // Binary sniff (check first 4KB for NUL bytes)
@@ -559,6 +595,7 @@ export function scanDirectory(
       const text = buf.toString('utf8');
       if (text.length > maxFileBytes) {
         recordSkip(relPosix, 'oversized');
+        incompleteReasonSet.add('oversized');
         continue;
       }
       scannedFiles++;
@@ -571,12 +608,17 @@ export function scanDirectory(
 
   walk(rootDir, 0);
 
+  const incompleteReasons = Array.from(incompleteReasonSet);
+  const incomplete = incompleteReasons.length > 0;
+
   return {
     rootDir,
     scannedFiles,
     skippedFiles,
     skippedReasons,
     skippedDetails,
+    incomplete,
+    incompleteReasons,
     clean: findings.length === 0,
     totalFindings: findings.length,
     summary: {
@@ -692,12 +734,19 @@ export function scanGitStaged(
     }
   }
 
+  const incompleteReasonSet = new Set<IncompleteScanReason>();
+  if (skippedReasons.oversized > 0) incompleteReasonSet.add('oversized');
+  if (skippedReasons.unreadable > 0) incompleteReasonSet.add('unreadable');
+  const incompleteReasons = Array.from(incompleteReasonSet);
+
   return {
     rootDir,
     scannedFiles,
     skippedFiles,
     skippedReasons,
     skippedDetails,
+    incomplete: incompleteReasons.length > 0,
+    incompleteReasons,
     clean: findings.length === 0,
     totalFindings: findings.length,
     summary: {
