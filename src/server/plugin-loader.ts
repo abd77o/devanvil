@@ -359,11 +359,11 @@ export class PluginLoader {
       entry: 'handler.js',
     };
 
-    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     fs.writeFileSync(
       handlerPath,
       `// Runs inside DevAnvil's Zero-Trust Worker + VM Sandbox (no fs/process/network/eval, 500ms CPU cap)\nfunction transform(input, options) {\n  const lines = String(input).split(/\\r?\\n/).filter(Boolean);\n  return {\n    plugin: ${JSON.stringify(id)},\n    lineCount: lines.length,\n    charCount: String(input).length,\n    preview: lines.slice(0, 5),\n    options,\n  };\n}\n`,
-      'utf8',
+      { encoding: 'utf8', mode: 0o600 },
     );
     return { dirPath, manifestPath, handlerPath };
   }

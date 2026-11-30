@@ -23,6 +23,39 @@ const MAX_RECORDED_BODY_BYTES = 128 * 1024;
 const SENSITIVE_HEADER_NAMES = new Set(['authorization', 'cookie', 'set-cookie', 'x-api-key', 'proxy-authorization']);
 const SENSITIVE_HEADER_RE = /(?:auth|token|secret|api[-_]?key|password|session|cookie)/i;
 const SENSITIVE_BODY_FIELD_RE = /(?:password|passphrase|secret|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|private[_-]?key|client[_-]?secret|session[_-]?token)/i;
+const SENSITIVE_QUERY_KEY_RE = /^(?:api[_-]?key|key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|authorization|secret|client[_-]?secret|password|passwd|pwd|sig|signature|session|session[_-]?id|credential|private[_-]?key|jwt|bearer|x-api-key)$/i;
+
+export function redactUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.username) parsed.username = '[REDACTED]';
+    if (parsed.password) parsed.password = '[REDACTED]';
+    for (const key of Array.from(new Set(parsed.searchParams.keys()))) {
+      const values = parsed.searchParams.getAll(key);
+      let shouldRedact = SENSITIVE_QUERY_KEY_RE.test(key) || SENSITIVE_HEADER_RE.test(key);
+      if (!shouldRedact) {
+        for (const v of values) {
+          if (v && scanSecrets(v, { checkHighEntropy: false }).totalFindings > 0) {
+            shouldRedact = true;
+            break;
+          }
+        }
+      }
+      if (shouldRedact) {
+        parsed.searchParams.delete(key);
+        for (let i = 0; i < Math.max(1, values.length); i++) {
+          parsed.searchParams.append(key, '[REDACTED]');
+        }
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl.replace(
+      /([?&](?:api[_-]?key|key|token|access[_-]?token|refresh[_-]?token|auth|secret|password|passwd|pwd|sig|signature|session|jwt|bearer)=)([^&#]*)/gi,
+      '$1%5BREDACTED%5D',
+    );
+  }
+}
 
 function redactHeaders(headers: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -118,6 +151,7 @@ export class RecorderStore {
       id: `rec_${crypto.randomBytes(4).toString('hex')}`,
       recordedAt: new Date().toISOString(),
       ...input,
+      url: redactUrl(input.url),
       requestHeaders: redactHeaders(input.requestHeaders),
       ...(input.requestBody !== undefined ? { requestBody: truncateAndRedactBody(input.requestBody) } : {}),
       responseBody: truncateAndRedactBody(input.responseBody),

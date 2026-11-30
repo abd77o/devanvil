@@ -258,19 +258,36 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
     recorderStore,
   };
 
+  const sanitizeUrlForLog = (rawUrl: string | undefined): string => {
+    const u = rawUrl ?? '/';
+    const qIdx = u.indexOf('?');
+    if (qIdx === -1) return u;
+    try {
+      const parsed = new URL(u, 'http://localhost');
+      for (const key of Array.from(new Set(parsed.searchParams.keys()))) {
+        if (/(?:token|api[_-]?key|key|secret|password|passwd|pwd|auth|sig|session|jwt|bearer)/i.test(key)) {
+          parsed.searchParams.set(key, '[REDACTED]');
+        }
+      }
+      return `${parsed.pathname}${parsed.search}`;
+    } catch {
+      return `${u.slice(0, qIdx)}?[REDACTED]`;
+    }
+  };
+
   const server = http.createServer((req, res) => {
     const reqStart = verbose ? performance.now() : 0;
     if (verbose) {
       res.once('finish', () => {
         const ms = Math.round((performance.now() - reqStart) * 10) / 10;
-        console.error(`[devanvil] ${req.method ?? 'GET'} ${req.url ?? '/'} -> ${res.statusCode} (${ms}ms)`);
+        console.error(`[devanvil] ${req.method ?? 'GET'} ${sanitizeUrlForLog(req.url)} -> ${res.statusCode} (${ms}ms)`);
       });
     }
     void handleRequest(req, res).catch((err: Error & { statusCode?: number; code?: string }) => {
       const classified = classifyHttpError(err);
       if (verbose || classified.isInternal) {
         console.error(
-          `[devanvil:error] ${req.method ?? 'GET'} ${req.url ?? '/'} (${classified.status}): ${err?.message || String(err)}`,
+          `[devanvil:error] ${req.method ?? 'GET'} ${sanitizeUrlForLog(req.url)} (${classified.status}): ${err?.message || String(err)}`,
         );
       }
       if (!res.headersSent) {
