@@ -303,9 +303,9 @@ describe('DevAnvil v2.1.5 Final Closure & Regression Suite', () => {
       assert.ok(uiSec.includes(`'${alg}'`), `JWT Studio UI missing algorithm ${alg}`);
     }
 
-    // Verify action.yml passes extra-args across scan, env, run, drift, load
+    // Verify action.yml passes extra-args across scan, env, run, drift, load (CRLF-safe for Windows)
     const actionYml = readFileSync(join(process.cwd(), 'action.yml'), 'utf8');
     assert.ok(actionYml.includes('--sarif --no-fail'));
-    assert.ok(actionYml.includes('parse_extra_args\n\n        case "$DA_MODE"'));
+    assert.match(actionYml, /parse_extra_args\r?\n\r?\n\s*case "\$DA_MODE"/);
   });
 });
