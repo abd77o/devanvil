@@ -460,10 +460,11 @@ describe('DevAnvil Security Hardening & Reliability Regression Suite', () => {
   });
 
   it('returns sanitized HTTP 500 without leaking filesystem paths on storage write errors', async () => {
-    if (process.getuid && process.getuid() === 0) return; // root bypasses chmod 0o555
+    // Use a regular file as the parent directory so writes fail deterministically on Linux, macOS, Windows, and root
     const dir = mkdtempSync(join(tmpdir(), 'devanvil-ro-dir-'));
-    const wsPath = join(dir, 'devanvil.json');
-    chmodSync(dir, 0o555);
+    const blockerFile = join(dir, 'not-a-directory');
+    writeFileSync(blockerFile, 'blocker', 'utf8');
+    const wsPath = join(blockerFile, 'devanvil.json');
     const app = createDevAnvilServer({ host: '127.0.0.1', port: 0, workspaceFile: wsPath });
     const info = await app.start();
     try {
@@ -476,7 +477,6 @@ describe('DevAnvil Security Hardening & Reliability Regression Suite', () => {
       const data = (await resp.json()) as { error: string };
       assert.equal(data.error.includes(dir), false, 'Error response must not leak absolute filesystem path');
     } finally {
-      chmodSync(dir, 0o755);
       await app.stop();
       rmSync(dir, { recursive: true, force: true });
     }

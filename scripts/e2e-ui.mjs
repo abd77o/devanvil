@@ -13,6 +13,7 @@
  *   npx --yes -p playwright node scripts/e2e-ui.mjs
  */
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createDevAnvilServer } from '../dist/server/app.js';
 
@@ -111,10 +112,11 @@ try {
   assert.deepEqual(consoleErrors, [], `Console errors detected: ${consoleErrors.join('\n')}`);
 
   // 7. Verify Auth Token Modal (zero window.prompt) + authenticated Webhook SSE (?token=)
+  const e2eToken = randomBytes(12).toString('hex');
   const authApp = createDevAnvilServer({
     host: '127.0.0.1',
     port: 0,
-    authToken: 'e2e-secret-token-213',
+    authToken: e2eToken,
     allowPrivateProxy: false,
     denyIframe: false,
   });
@@ -128,13 +130,13 @@ try {
     });
     authPage.on('pageerror', (err) => pageErrors.push(err.stack || err.message));
 
-    await authPage.goto(`${authInfo.url}/#webhooks-studio`, { waitUntil: 'domcontentloaded' });
+    await authPage.goto(`${authInfo.url}/#mock-webhook`, { waitUntil: 'domcontentloaded' });
     // Triggering authenticated API call opens in-app Auth Modal (never window.prompt)
-    await authPage.waitForSelector('.modal-backdrop input[type="password"]', { timeout: 5000 });
+    await authPage.waitForSelector('#devanvilAuthBackdrop input[type="password"]', { timeout: 5000 });
     assert.equal(dialogs.length, 0, 'Must never invoke native window.prompt');
-    await authPage.fill('.modal-backdrop input[type="password"]', 'e2e-secret-token-213');
-    await authPage.click('.modal-backdrop button.btn-primary');
-    await authPage.waitForSelector('.modal-backdrop', { state: 'detached', timeout: 5000 });
+    await authPage.fill('#devanvilAuthBackdrop input[type="password"]', e2eToken);
+    await authPage.click('#devanvilAuthBackdrop button.btn-primary');
+    await authPage.waitForSelector('#devanvilAuthBackdrop', { state: 'detached', timeout: 5000 });
 
     // Confirm authenticated webhook EventSource connects and receives a live event
     const webhookRes = await fetch(`${authInfo.url}/hook/e2e-live`, {

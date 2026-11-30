@@ -33,7 +33,18 @@ import { DEVANVIL_VERSION } from '../core/version.js';
 
 export { DEVANVIL_VERSION };
 
-const INTERNAL_FS_ERROR_CODES = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOSPC', 'EMFILE', 'ENFILE', 'EIO', 'EISDIR']);
+const INTERNAL_FS_ERROR_CODES = new Set([
+  'EACCES',
+  'EPERM',
+  'EROFS',
+  'ENOSPC',
+  'EMFILE',
+  'ENFILE',
+  'EIO',
+  'EISDIR',
+  'ENOTDIR',
+  'EEXIST',
+]);
 
 function classifyHttpError(err: Error & { statusCode?: number; code?: string }): { status: number; message: string; isInternal: boolean } {
   if (err.statusCode && err.statusCode >= 400 && err.statusCode < 600) {

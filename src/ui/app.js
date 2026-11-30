@@ -92,7 +92,7 @@
   function promptAuthTokenModal() {
     if (pendingAuthPromise) return pendingAuthPromise;
     pendingAuthPromise = new Promise((resolve) => {
-      const backdrop = h('div', { class: 'modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'DevAnvil Authentication' });
+      const backdrop = h('div', { id: 'devanvilAuthBackdrop', class: 'modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'DevAnvil Authentication' });
       const input = h('input', {
         type: 'password',
         placeholder: 'Paste Bearer / X-DevAnvil-Token…',
