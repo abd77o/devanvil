@@ -4,7 +4,7 @@ import * as http from 'node:http';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { createDevAnvilServer } from '../src/index.js';
+import { createDevAnvilServer, DEVANVIL_VERSION } from '../src/index.js';
 
 describe('Server Integration: Health, Mock API, Webhook SSE & Local Proxy', () => {
   it('serves Studio UI, health metadata, dynamic Mock routes with interpolation, and live SSE Webhooks', async () => {
@@ -163,7 +163,7 @@ describe('CLI End-to-End Execution', () => {
     }).trim();
 
   it('executes core CLI commands accurately', () => {
-    assert.equal(runCli(['--version']), 'devanvil v2.1.2');
+    assert.equal(runCli(['--version']), `devanvil v${DEVANVIL_VERSION}`);
     assert.equal(runCli(['hash', 'sha256', 'abc']), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
     assert.equal(runCli(['encode', 'base64', 'DevAnvil']), 'RGV2QW52aWw=');
     assert.equal(runCli(['decode', 'base64', 'RGV2QW52aWw=']), 'DevAnvil');

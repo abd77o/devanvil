@@ -130,173 +130,191 @@ export async function executeWebSocketProbe(
   const expectedAccept = crypto.createHash('sha1').update(wsKey + WS_GUID).digest('base64');
 
   const startedAt = performance.now();
+  const cleanHost = parsed.hostname.replace(/^\[|\]$/g, '');
+  const candidates =
+    target.resolvedAddresses && target.resolvedAddresses.length > 0
+      ? target.resolvedAddresses
+      : [{ address: target.resolvedAddress, family: target.family }];
 
-  return new Promise<WsProbeResult>((resolve, reject) => {
-    let settled = false;
-    let upgraded = false;
-    let connectMs = 0;
-    let closeCode: number | undefined;
-    let rawBuf: Buffer = Buffer.alloc(0);
-    const captured: WsProbeMessage[] = [];
+  const attemptProbe = (addr: { address: string; family: 4 | 6 }): Promise<WsProbeResult> =>
+    new Promise<WsProbeResult>((resolve, reject) => {
+      let settled = false;
+      let upgraded = false;
+      let connectMs = 0;
+      let closeCode: number | undefined;
+      let rawBuf: Buffer = Buffer.alloc(0);
+      const captured: WsProbeMessage[] = [];
 
-    const cleanHost = parsed.hostname.replace(/^\[|\]$/g, '');
-    const socket: net.Socket = isTls
-      ? tls.connect({
-          host: target.resolvedAddress,
-          port,
-          ...(net.isIP(cleanHost) === 0 ? { servername: cleanHost } : {}),
-        })
-      : net.connect({
-          host: target.resolvedAddress,
-          port,
-        });
-
-    const finish = (reason: WsProbeResult['stoppedReason']) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        if (upgraded && !socket.destroyed) {
-          socket.write(buildClientFrame(0x8, Buffer.alloc(0)));
-        }
-      } catch {
-        // ignore close-frame errors
-      }
-      socket.destroy();
-      resolve({
-        url: rawUrl,
-        connected: upgraded,
-        connectMs,
-        totalMs: Math.round((performance.now() - startedAt) * 10) / 10,
-        messages: captured,
-        closeCode,
-        stoppedReason: reason,
-      });
-    };
-
-    const fail = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      reject(err);
-    };
-
-    const timer = setTimeout(() => {
-      if (!upgraded) fail(new Error(`WebSocket connection timed out after ${maxDurationMs}ms`));
-      else finish('timeout');
-    }, maxDurationMs);
-
-    const onConnected = () => {
-      const reqLines = [
-        `GET ${parsed.pathname || '/'}${parsed.search} HTTP/1.1`,
-        `Host: ${parsed.host}`,
-        'Upgrade: websocket',
-        'Connection: Upgrade',
-        `Sec-WebSocket-Key: ${wsKey}`,
-        'Sec-WebSocket-Version: 13',
-      ];
-      for (const [k, v] of Object.entries(input.headers ?? {})) {
-        const cleanK = k.trim();
-        if (!cleanK || /[\r\n]/.test(cleanK) || /[\r\n]/.test(v)) continue;
-        if (/^(host|upgrade|connection|sec-websocket-key|sec-websocket-version)$/i.test(cleanK)) continue;
-        reqLines.push(`${cleanK}: ${v}`);
-      }
-      socket.write(`${reqLines.join('\r\n')}\r\n\r\n`);
-    };
-
-    if (isTls) socket.once('secureConnect', onConnected);
-    else socket.once('connect', onConnected);
-
-    const MAX_WS_BUFFER_BYTES = 2 * 1024 * 1024;
-    socket.on('data', (chunk: Buffer) => {
-      if (settled) return;
-      if (rawBuf.length + chunk.length > MAX_WS_BUFFER_BYTES) {
-        fail(new Error('WebSocket receive buffer exceeded 2 MB safety limit'));
-        return;
-      }
-      rawBuf = Buffer.concat([rawBuf, chunk]);
-
-      if (!upgraded) {
-        const headerEnd = rawBuf.indexOf('\r\n\r\n');
-        if (headerEnd === -1) {
-          if (rawBuf.length > 16_384) fail(new Error('Oversized WebSocket HTTP upgrade response'));
-          return;
-        }
-        const headerText = rawBuf.subarray(0, headerEnd).toString('utf8');
-        rawBuf = rawBuf.subarray(headerEnd + 4);
-
-        const lines = headerText.split('\r\n');
-        const statusLine = lines[0] ?? '';
-        if (!statusLine.includes(' 101 ')) {
-          fail(new Error(`WebSocket upgrade rejected: ${statusLine}`));
-          return;
-        }
-        const acceptLine = lines.find((l) => l.toLowerCase().startsWith('sec-websocket-accept:'));
-        const actualAccept = acceptLine ? acceptLine.slice(acceptLine.indexOf(':') + 1).trim() : '';
-        if (actualAccept !== expectedAccept) {
-          fail(new Error('Invalid Sec-WebSocket-Accept handshake digest'));
-          return;
-        }
-
-        upgraded = true;
-        connectMs = Math.round((performance.now() - startedAt) * 10) / 10;
-
-        for (const msg of outbound) {
-          socket.write(buildClientFrame(0x1, Buffer.from(msg, 'utf8')));
-          captured.push({
-            direction: 'sent',
-            opcode: 'text',
-            data: msg,
-            deltaMs: Math.round((performance.now() - startedAt) * 10) / 10,
+      const socket: net.Socket = isTls
+        ? tls.connect({
+            host: addr.address,
+            port,
+            ...(net.isIP(cleanHost) === 0 ? { servername: cleanHost } : {}),
+          })
+        : net.connect({
+            host: addr.address,
+            port,
           });
+
+      const finish = (reason: WsProbeResult['stoppedReason']) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          if (upgraded && !socket.destroyed) {
+            socket.write(buildClientFrame(0x8, Buffer.alloc(0)));
+          }
+        } catch {
+          // ignore close-frame errors
         }
-      }
+        socket.destroy();
+        resolve({
+          url: rawUrl,
+          connected: upgraded,
+          connectMs,
+          totalMs: Math.round((performance.now() - startedAt) * 10) / 10,
+          messages: captured,
+          closeCode,
+          stoppedReason: reason,
+        });
+      };
 
-      // Parse all complete WebSocket frames currently buffered
-      try {
-        while (rawBuf.length >= 2) {
-          const frame = tryParseServerFrame(rawBuf);
-          if (!frame) break;
-          rawBuf = rawBuf.subarray(frame.consumed);
-          const deltaMs = Math.round((performance.now() - startedAt) * 10) / 10;
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        socket.destroy();
+        reject(err);
+      };
 
-          if (frame.opcode === 0x1 || frame.opcode === 0x2) {
-            captured.push({
-              direction: 'received',
-              opcode: frame.opcode === 0x1 ? 'text' : 'binary',
-              data: frame.opcode === 0x1 ? frame.payload.toString('utf8') : frame.payload.toString('base64'),
-              deltaMs,
-            });
-            const receivedCount = captured.filter((m) => m.direction === 'received').length;
-            if (receivedCount >= maxMessages) {
-              finish('max_messages');
-              return;
-            }
-          } else if (frame.opcode === 0x9) {
-            // Respond to Ping with masked Pong
-            socket.write(buildClientFrame(0xa, frame.payload));
-          } else if (frame.opcode === 0xa) {
-            captured.push({ direction: 'received', opcode: 'pong', data: frame.payload.toString('utf8'), deltaMs });
-          } else if (frame.opcode === 0x8) {
-            closeCode = frame.payload.length >= 2 ? frame.payload.readUInt16BE(0) : 1000;
-            finish('closed');
+      const timer = setTimeout(() => {
+        if (!upgraded) fail(new Error(`WebSocket connection timed out after ${maxDurationMs}ms`));
+        else finish('timeout');
+      }, maxDurationMs);
+
+      const onConnected = () => {
+        const reqLines = [
+          `GET ${parsed.pathname || '/'}${parsed.search} HTTP/1.1`,
+          `Host: ${parsed.host}`,
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          `Sec-WebSocket-Key: ${wsKey}`,
+          'Sec-WebSocket-Version: 13',
+        ];
+        for (const [k, v] of Object.entries(input.headers ?? {})) {
+          const cleanK = k.trim();
+          if (!cleanK || /[\r\n]/.test(cleanK) || /[\r\n]/.test(v)) continue;
+          if (/^(host|upgrade|connection|sec-websocket-key|sec-websocket-version)$/i.test(cleanK)) continue;
+          reqLines.push(`${cleanK}: ${v}`);
+        }
+        socket.write(`${reqLines.join('\r\n')}\r\n\r\n`);
+      };
+
+      if (isTls) socket.once('secureConnect', onConnected);
+      else socket.once('connect', onConnected);
+
+      const MAX_WS_BUFFER_BYTES = 2 * 1024 * 1024;
+      socket.on('data', (chunk: Buffer) => {
+        if (settled) return;
+        if (rawBuf.length + chunk.length > MAX_WS_BUFFER_BYTES) {
+          fail(new Error('WebSocket receive buffer exceeded 2 MB safety limit'));
+          return;
+        }
+        rawBuf = Buffer.concat([rawBuf, chunk]);
+
+        if (!upgraded) {
+          const headerEnd = rawBuf.indexOf('\r\n\r\n');
+          if (headerEnd === -1) {
+            if (rawBuf.length > 16_384) fail(new Error('Oversized WebSocket HTTP upgrade response'));
             return;
           }
+          const headerText = rawBuf.subarray(0, headerEnd).toString('utf8');
+          rawBuf = rawBuf.subarray(headerEnd + 4);
+
+          const lines = headerText.split('\r\n');
+          const statusLine = lines[0] ?? '';
+          if (!statusLine.includes(' 101 ')) {
+            fail(new Error(`WebSocket upgrade rejected: ${statusLine}`));
+            return;
+          }
+          const acceptLine = lines.find((l) => l.toLowerCase().startsWith('sec-websocket-accept:'));
+          const actualAccept = acceptLine ? acceptLine.slice(acceptLine.indexOf(':') + 1).trim() : '';
+          if (actualAccept !== expectedAccept) {
+            fail(new Error('Invalid Sec-WebSocket-Accept handshake digest'));
+            return;
+          }
+
+          upgraded = true;
+          connectMs = Math.round((performance.now() - startedAt) * 10) / 10;
+
+          for (const msg of outbound) {
+            socket.write(buildClientFrame(0x1, Buffer.from(msg, 'utf8')));
+            captured.push({
+              direction: 'sent',
+              opcode: 'text',
+              data: msg,
+              deltaMs: Math.round((performance.now() - startedAt) * 10) / 10,
+            });
+          }
         }
-      } catch (err) {
-        fail(err instanceof Error ? err : new Error(String(err)));
-      }
+
+        // Parse all complete WebSocket frames currently buffered
+        try {
+          while (rawBuf.length >= 2) {
+            const frame = tryParseServerFrame(rawBuf);
+            if (!frame) break;
+            rawBuf = rawBuf.subarray(frame.consumed);
+            const deltaMs = Math.round((performance.now() - startedAt) * 10) / 10;
+
+            if (frame.opcode === 0x1 || frame.opcode === 0x2) {
+              captured.push({
+                direction: 'received',
+                opcode: frame.opcode === 0x1 ? 'text' : 'binary',
+                data: frame.opcode === 0x1 ? frame.payload.toString('utf8') : frame.payload.toString('base64'),
+                deltaMs,
+              });
+              const receivedCount = captured.filter((m) => m.direction === 'received').length;
+              if (receivedCount >= maxMessages) {
+                finish('max_messages');
+                return;
+              }
+            } else if (frame.opcode === 0x9) {
+              // Respond to Ping with masked Pong
+              socket.write(buildClientFrame(0xa, frame.payload));
+            } else if (frame.opcode === 0xa) {
+              captured.push({ direction: 'received', opcode: 'pong', data: frame.payload.toString('utf8'), deltaMs });
+            } else if (frame.opcode === 0x8) {
+              closeCode = frame.payload.length >= 2 ? frame.payload.readUInt16BE(0) : 1000;
+              finish('closed');
+              return;
+            }
+          }
+        } catch (err) {
+          fail(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+
+      socket.on('close', () => {
+        if (!settled) {
+          if (upgraded) finish('closed');
+          else fail(new Error('Connection closed before WebSocket handshake completed'));
+        }
+      });
+      socket.on('error', (err) => fail(err));
     });
 
-    socket.on('close', () => {
-      if (!settled) {
-        if (upgraded) finish('closed');
-        else fail(new Error('Connection closed before WebSocket handshake completed'));
-      }
-    });
-    socket.on('error', (err) => fail(err));
-  });
+  let lastErr: unknown;
+  for (let i = 0; i < candidates.length; i++) {
+    try {
+      return await attemptProbe(candidates[i]!);
+    } catch (err) {
+      lastErr = err;
+      const code = (err as NodeJS.ErrnoException)?.code;
+      const retryable = code === 'ECONNREFUSED' || code === 'ENETUNREACH' || code === 'EHOSTUNREACH';
+      if (!retryable || i === candidates.length - 1) throw err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('WebSocket probe failed');
 }
 
 /**

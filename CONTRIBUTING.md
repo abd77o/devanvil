@@ -21,7 +21,8 @@ npm run dev
 
 ## Project Layout
 
-- `src/core/*.ts` — Pure, zero-dependency domain engines (exported from `src/index.ts`)
+- `src/cli.ts` & `src/cli/{args,help}.ts` — Unified CLI entrypoint, argument parser & help catalog
+- `src/core/*.ts` & `src/core/converters/*.ts` — Pure, zero-dependency domain engines (exported from `src/index.ts`)
 - `src/server/app.ts` — HTTP server, security middleware (Host/Origin/Auth/CSP/Slowloris), `/mock`, `/hook`, `/mcp`, static UI
 - `src/server/routes/` — Modular API route handlers:
   - `network-routes.ts` — Proxy, SSE, WebSocket, GraphQL, Load Tester, TLS, OpenAPI, Mock & Webhook routes
@@ -30,7 +31,7 @@ npm run dev
 - `src/server/mcp.ts` — Model Context Protocol (MCP) stdio + Streamable HTTP server (16 tools)
 - `src/ui/` — Zero-build vanilla JS/CSS Web Studio UI (18 studios)
 - `docs/playground.js` — Standalone offline browser playground for GitHub Pages
-- `tests/` — Comprehensive `node:test` suites (`core.test.ts`, `security.test.ts`, `server.test.ts`, `v12.test.ts`, `v20.test.ts`, `audit.test.ts`)
+- `tests/` — Comprehensive `node:test` suites (`core.test.ts`, `security.test.ts`, `server.test.ts`, `v12.test.ts`, `v13.test.ts`, `v20.test.ts`, `v21.test.ts`, `audit.test.ts`, `hardening.test.ts`, `ui-contract.test.ts`, `coverage.test.ts`)
 
 ## Adding a New Tool Studio
 
@@ -38,13 +39,14 @@ npm run dev
 2. **API Endpoint**: Wire the route inside the appropriate handler under `src/server/routes/` (`network-routes.ts`, `workspace-routes.ts`, or `tools-routes.ts`) with runtime input validation and body caps.
 3. **CLI Command**: Expose the engine inside `src/cli.ts` (supporting `stdin` piping and adding it to `printHelp()`).
 4. **Web Studio UI**: Register the panel in `src/ui/` using `window.DevAnvil.registerTool({ ... })` and `window.DevAnvil.h(...)` (never `innerHTML` or inline scripts).
-5. **Tests**: Add unit tests in `tests/core.test.ts`, adversarial/security tests in `tests/security.test.ts`, HTTP/CLI integration tests in `tests/server.test.ts`, and regression/parity checks in `tests/audit.test.ts`.
+5. **Tests**: Add unit tests in `tests/core.test.ts`, adversarial/security tests in `tests/security.test.ts`, HTTP/CLI integration tests in `tests/server.test.ts`, and regression/hardening checks in `tests/audit.test.ts` / `tests/hardening.test.ts`.
 
 ## Pull Request Checklist
 
 - [ ] `npm run typecheck` passes with 0 errors
 - [ ] `npm test` passes with 100% pass rate
+- [ ] `node scripts/sync-version.mjs --check` passes with 0 version drift
 - [ ] `node dist/cli.js scan .` passes with 0 findings
 - [ ] No runtime dependencies added to `package.json`
 - [ ] No `innerHTML`, `eval`, or external CDN links introduced in `src/ui/`
-- [ ] Documentation / `README.md` / `SECURITY.md` updated if adding user-facing or security-relevant capabilities
+- [ ] Documentation / `README.md` / `SECURITY.md` / `docs/API_REFERENCE.md` updated if adding user-facing or security-relevant capabilities

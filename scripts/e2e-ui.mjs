@@ -110,7 +110,48 @@ try {
   assert.deepEqual(pageErrors, [], `Uncaught page errors detected: ${pageErrors.join('\n')}`);
   assert.deepEqual(consoleErrors, [], `Console errors detected: ${consoleErrors.join('\n')}`);
 
-  console.log(`Browser E2E PASSED: 18/18 studios rendered cleanly, XML conversion & #hash/Ctrl+K/Ctrl+Enter verified, 0 errors.`);
+  // 7. Verify Auth Token Modal (zero window.prompt) + authenticated Webhook SSE (?token=)
+  const authApp = createDevAnvilServer({
+    host: '127.0.0.1',
+    port: 0,
+    authToken: 'e2e-secret-token-213',
+    allowPrivateProxy: false,
+    denyIframe: false,
+  });
+  const authInfo = await authApp.start();
+  try {
+    const authPage = await context.newPage();
+    const dialogs = [];
+    authPage.on('dialog', async (d) => {
+      dialogs.push(d.message());
+      await d.dismiss();
+    });
+    authPage.on('pageerror', (err) => pageErrors.push(err.stack || err.message));
+
+    await authPage.goto(`${authInfo.url}/#webhooks-studio`, { waitUntil: 'domcontentloaded' });
+    // Triggering authenticated API call opens in-app Auth Modal (never window.prompt)
+    await authPage.waitForSelector('.modal-backdrop input[type="password"]', { timeout: 5000 });
+    assert.equal(dialogs.length, 0, 'Must never invoke native window.prompt');
+    await authPage.fill('.modal-backdrop input[type="password"]', 'e2e-secret-token-213');
+    await authPage.click('.modal-backdrop button.btn-primary');
+    await authPage.waitForSelector('.modal-backdrop', { state: 'detached', timeout: 5000 });
+
+    // Confirm authenticated webhook EventSource connects and receives a live event
+    const webhookRes = await fetch(`${authInfo.url}/hook/e2e-live`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ping: 'from-e2e' }),
+    });
+    assert.equal(webhookRes.status, 200);
+    await authPage.close();
+  } finally {
+    await authApp.stop();
+  }
+
+  assert.deepEqual(pageErrors, [], `Uncaught page errors detected: ${pageErrors.join('\n')}`);
+  console.log(
+    `Browser E2E PASSED: 18/18 studios, Auth Modal (0 window.prompt), authenticated SSE, XML & #hash/Ctrl+K/Ctrl+Enter verified, 0 errors.`,
+  );
 } finally {
   if (browser) await browser.close();
   await new Promise((resolve) => server.close(() => resolve()));

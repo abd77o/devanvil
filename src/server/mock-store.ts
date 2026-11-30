@@ -25,6 +25,15 @@ export interface MockRouteInput {
 
 const VALID_MOCK_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD', 'ANY']);
 const MAX_MOCK_ROUTES = 100;
+export const MAX_MOCK_BODY_BYTES = 256 * 1024; // 256 KB max mock response body
+
+function sanitizeMockBody(raw: unknown): string {
+  const text = typeof raw === 'string' ? raw : String(raw ?? '');
+  if (Buffer.byteLength(text, 'utf8') > MAX_MOCK_BODY_BYTES) {
+    throw new Error(`Mock response body exceeds ${MAX_MOCK_BODY_BYTES} byte safety limit`);
+  }
+  return text;
+}
 
 function normalizeMockPath(raw: string): string {
   const trimmed = raw.trim();
@@ -169,7 +178,7 @@ export class MockStore {
       path,
       status,
       headers,
-      body: typeof input.body === 'string' ? input.body : String(input.body ?? ''),
+      body: sanitizeMockBody(input.body),
       delayMs,
       enabled: input.enabled !== false,
       hits: 0,
@@ -195,7 +204,7 @@ export class MockStore {
       path: patch.path !== undefined ? normalizeMockPath(String(patch.path)) : current.path,
       status: patch.status !== undefined ? sanitizeStatus(patch.status, current.status) : current.status,
       delayMs: patch.delayMs !== undefined ? sanitizeDelay(patch.delayMs, current.delayMs) : current.delayMs,
-      body: patch.body !== undefined ? String(patch.body) : current.body,
+      body: patch.body !== undefined ? sanitizeMockBody(patch.body) : current.body,
       enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled,
       headers: patch.headers !== undefined ? sanitizeHeadersMap(patch.headers) : current.headers,
     };

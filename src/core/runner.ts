@@ -167,8 +167,22 @@ export async function runCollection(
   const results: RequestRunResult[] = [];
 
   for (const req of collection.requests) {
+    if (!req || typeof req.url !== 'string' || !req.url.trim()) {
+      results.push({
+        requestId: req?.id || 'invalid',
+        name: req?.name || 'Invalid Request',
+        method: typeof req?.method === 'string' ? req.method : 'GET',
+        resolvedUrl: '',
+        latencyMs: 0,
+        passed: false,
+        error: 'Request is missing a valid "url" string',
+        assertions: [],
+      });
+      if (options.stopOnFailure) break;
+      continue;
+    }
     const resolved = interpolateRequestWithEnv(
-      { method: req.method, url: req.url, headers: req.headers, body: req.body },
+      { method: typeof req.method === 'string' && req.method.trim() ? req.method : 'GET', url: req.url, headers: req.headers, body: req.body },
       vars,
       { processEnv: options.processEnv },
     );
@@ -194,10 +208,12 @@ export async function runCollection(
         let parsedBody: unknown;
         let bodyParsed = false;
         for (const ext of req.extract) {
-          const varName = ext.variable?.trim();
-          if (!varName || /^(?:__proto__|constructor|prototype)$/.test(varName)) continue;
+          if (!ext || typeof ext !== 'object') continue;
+          const varName = typeof ext.variable === 'string' ? ext.variable.trim() : '';
+          const expr = typeof ext.expression === 'string' ? ext.expression.trim() : '';
+          if (!varName || !expr || /^(?:__proto__|constructor|prototype)$/.test(varName)) continue;
           if (ext.source === 'header') {
-            const targetHdr = ext.expression.toLowerCase();
+            const targetHdr = expr.toLowerCase();
             const hit = Object.entries(resp.headers).find(([k]) => k.toLowerCase() === targetHdr);
             if (hit) {
               vars[varName] = hit[1];
@@ -209,7 +225,7 @@ export async function runCollection(
                 parsedBody = safeJsonParse<unknown>(resp.body);
                 bodyParsed = true;
               }
-              const matches = queryJsonPath(parsedBody, ext.expression);
+              const matches = queryJsonPath(parsedBody, expr);
               if (matches.length > 0 && matches[0] !== undefined && matches[0] !== null) {
                 const val = typeof matches[0] === 'string' ? matches[0] : JSON.stringify(matches[0]);
                 vars[varName] = val;

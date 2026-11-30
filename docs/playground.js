@@ -70,18 +70,23 @@
   }
 
   const SECRET_RULES = [
-    { id: 'GITHUB_PAT', name: 'GitHub Personal Access Token', severity: 'critical', re: /\bghp_[A-Za-z0-9]{20,64}\b/g },
-    { id: 'GITHUB_FINE', name: 'GitHub Fine-Grained Token', severity: 'critical', re: /\bgithub_pat_[A-Za-z0-9_]{22,120}\b/g },
+    { id: 'GITHUB_PAT', name: 'GitHub Personal Access Token', severity: 'critical', re: /\bghp_[A-Za-z0-9]{30,64}\b/g },
+    { id: 'GITHUB_FINE_GRAINED', name: 'GitHub Fine-Grained PAT', severity: 'critical', re: /\bgithub_pat_[A-Za-z0-9_]{30,120}\b/g },
+    { id: 'GITHUB_OAUTH', name: 'GitHub OAuth / App Token', severity: 'critical', re: /\bgh[ousr]_[A-Za-z0-9]{30,64}\b/g },
     { id: 'AWS_ACCESS_KEY', name: 'AWS Access Key ID', severity: 'critical', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
-    { id: 'OPENAI_KEY', name: 'OpenAI API Key', severity: 'critical', re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,140}\b/g },
+    { id: 'OPENAI_KEY', name: 'OpenAI API Key', severity: 'critical', re: /\bsk-(?:proj-|live-|svcacct-)?[A-Za-z0-9_-]{24,120}\b/g },
     { id: 'ANTHROPIC_KEY', name: 'Anthropic API Key', severity: 'critical', re: /\bsk-ant-[A-Za-z0-9_-]{24,140}\b/g },
-    { id: 'STRIPE_KEY', name: 'Stripe Secret Key', severity: 'critical', re: /\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,64}\b/g },
-    { id: 'GOOGLE_API_KEY', name: 'Google Cloud API Key', severity: 'high', re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
-    { id: 'SLACK_TOKEN', name: 'Slack Bot/User Token', severity: 'high', re: /\bxox[baprs]-[0-9A-Za-z-]{16,80}\b/g },
-    { id: 'PEM_PRIVATE_KEY', name: 'Private Key Block (PEM)', severity: 'critical', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g },
-    { id: 'DB_URI_CREDS', name: 'Database Connection Password', severity: 'critical', re: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^:\s/@]+:[^@\s/]{4,}@[^\s"']+/g },
-    { id: 'JWT_TOKEN', name: 'Embedded JSON Web Token', severity: 'medium', re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
-    { id: 'NPM_TOKEN', name: 'npm Access Token', severity: 'critical', re: /\bnpm_[A-Za-z0-9]{30,50}\b/g },
+    { id: 'GOOGLE_API_KEY', name: 'Google Cloud / Gemini API Key', severity: 'high', re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
+    { id: 'STRIPE_SECRET', name: 'Stripe Secret / Restricted Key', severity: 'critical', re: /\b[sr]k_(?:live|test)_[0-9A-Za-z]{20,99}\b/g },
+    { id: 'SLACK_TOKEN', name: 'Slack API Token', severity: 'critical', re: /\bxox[baprs]-[0-9A-Za-z-]{16,80}\b/g },
+    { id: 'SLACK_WEBHOOK', name: 'Slack Incoming Webhook URL', severity: 'high', re: /https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]{6,}\/B[A-Z0-9]{6,}\/[A-Za-z0-9]{16,}/g },
+    { id: 'DISCORD_WEBHOOK', name: 'Discord Webhook URL', severity: 'high', re: /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d{15,22}\/[A-Za-z0-9_-]{30,90}/g },
+    { id: 'SENDGRID_KEY', name: 'SendGrid API Key', severity: 'critical', re: /\bSG\.[A-Za-z0-9_-]{16,32}\.[A-Za-z0-9_-]{32,64}\b/g },
+    { id: 'NPM_TOKEN', name: 'npm Access Token', severity: 'critical', re: /\bnpm_[A-Za-z0-9]{30,64}\b/g },
+    { id: 'PYPI_TOKEN', name: 'PyPI API Token', severity: 'critical', re: /\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{30,180}\b/g },
+    { id: 'PRIVATE_KEY_PEM', name: 'Private Cryptographic Key (PEM)', severity: 'critical', re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/g },
+    { id: 'DB_URI_CREDS', name: 'Database Connection String with Password', severity: 'critical', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?):\/\/[^\s:/@]{1,64}:[^\s/@]{4,128}@[^\s/]+/g },
+    { id: 'JWT_TOKEN', name: 'JSON Web Token (JWT)', severity: 'medium', re: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{10,}\b/g },
   ];
 
   function scanSecretsLocal(input, checkEntropy = true) {

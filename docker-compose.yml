@@ -16,5 +16,14 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 4321
+      # Set a strong random token if binding beyond 127.0.0.1:
+      # DEVANVIL_AUTH_TOKEN: "change-me-to-a-long-random-token"
       # Set to "1" only if you explicitly want API Studio to call local/private IPs:
       DEVANVIL_ALLOW_PRIVATE_PROXY: "0"
+      # Set to "1" to log HTTP requests & internal errors to stderr:
+      DEVANVIL_VERBOSE: "0"
+    # Note: because read_only: true is enabled, mount writable volumes if you use
+    # persistent workspaces (--workspace) or custom plugins (--plugins-dir):
+    # volumes:
+    #   - ./data:/data
+    # command: ["node", "dist/cli.js", "serve", "--host", "0.0.0.0", "--port", "4321", "--workspace", "/data/devanvil.json", "--plugins-dir", "/data/plugins"]

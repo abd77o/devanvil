@@ -152,10 +152,13 @@ export async function readBody(req: IncomingMessage, maxBytes = DEFAULT_MAX_BODY
   });
 }
 
-export async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage): Promise<T> {
-  const raw = await readBody(req);
+export async function readJsonBody<T = Record<string, unknown>>(
+  req: IncomingMessage,
+  maxBytes = DEFAULT_MAX_BODY_BYTES,
+): Promise<T> {
+  const raw = await readBody(req, maxBytes);
   if (!raw.trim()) return {} as T;
-  const parsed = safeJsonParse<unknown>(raw);
+  const parsed = safeJsonParse<unknown>(raw, maxBytes);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw Object.assign(new Error('JSON request body must be an object'), { statusCode: 400 });
   }

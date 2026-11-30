@@ -51,6 +51,7 @@ export interface PipelineTraceStep {
   op: PipelineOpId;
   enabled: boolean;
   output: string;
+  truncated?: boolean;
   durationMs: number;
   error?: string;
 }
@@ -59,6 +60,19 @@ export interface PipelineResult {
   output: string;
   steps: PipelineTraceStep[];
   succeeded: boolean;
+}
+
+export const MAX_PIPELINE_STEP_BYTES = 4 * 1024 * 1024; // 4 MB cap prevents exponential expansion (e.g. repeated hex/html encode)
+const MAX_TRACE_PREVIEW_CHARS = 16_384;
+
+function toTracePreview(text: string): { output: string; truncated?: boolean } {
+  if (text.length <= MAX_TRACE_PREVIEW_CHARS) {
+    return { output: text };
+  }
+  return {
+    output: `${text.slice(0, MAX_TRACE_PREVIEW_CHARS)}… [truncated ${text.length - MAX_TRACE_PREVIEW_CHARS} chars in trace preview]`,
+    truncated: true,
+  };
 }
 
 export const PIPELINE_OPERATIONS: Array<{
@@ -181,6 +195,9 @@ export function runPipeline(input: string, steps: PipelineStep[]): PipelineResul
   if (steps.length > 25) {
     throw new Error('Pipeline step limit exceeded (max 25 steps)');
   }
+  if (Buffer.byteLength(input, 'utf8') > MAX_PIPELINE_STEP_BYTES) {
+    throw new Error(`Pipeline input exceeds ${MAX_PIPELINE_STEP_BYTES} byte safety limit`);
+  }
   let current = input;
   const trace: PipelineTraceStep[] = [];
 
@@ -188,17 +205,30 @@ export function runPipeline(input: string, steps: PipelineStep[]): PipelineResul
     const step = steps[i]!;
     const enabled = step.enabled !== false;
     if (!enabled) {
-      trace.push({ index: i, op: step.op, enabled: false, output: current, durationMs: 0 });
+      trace.push({ index: i, op: step.op, enabled: false, ...toTracePreview(current), durationMs: 0 });
       continue;
     }
     const start = performance.now();
     try {
-      current = runSingleStep(current, step);
+      // Pre-check worst-case expansion for multiplicative encoders before allocating huge strings
+      const curBytes = Buffer.byteLength(current, 'utf8');
+      if (step.op === 'hex_encode' && curBytes * 2 > MAX_PIPELINE_STEP_BYTES) {
+        throw new Error(`Pipeline step #${i + 1} (${step.op}) would exceed ${MAX_PIPELINE_STEP_BYTES} byte safety limit`);
+      }
+      if ((step.op === 'base64_encode' || step.op === 'base64url_encode') && Math.ceil(curBytes / 3) * 4 > MAX_PIPELINE_STEP_BYTES) {
+        throw new Error(`Pipeline step #${i + 1} (${step.op}) would exceed ${MAX_PIPELINE_STEP_BYTES} byte safety limit`);
+      }
+
+      const nextOutput = runSingleStep(current, step);
+      if (Buffer.byteLength(nextOutput, 'utf8') > MAX_PIPELINE_STEP_BYTES) {
+        throw new Error(`Pipeline step #${i + 1} (${step.op}) output exceeded ${MAX_PIPELINE_STEP_BYTES} byte safety limit`);
+      }
+      current = nextOutput;
       trace.push({
         index: i,
         op: step.op,
         enabled: true,
-        output: current,
+        ...toTracePreview(current),
         durationMs: Math.round((performance.now() - start) * 100) / 100,
       });
     } catch (err) {
@@ -206,7 +236,7 @@ export function runPipeline(input: string, steps: PipelineStep[]): PipelineResul
         index: i,
         op: step.op,
         enabled: true,
-        output: current,
+        ...toTracePreview(current),
         durationMs: Math.round((performance.now() - start) * 100) / 100,
         error: (err as Error).message,
       });

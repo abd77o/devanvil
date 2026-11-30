@@ -14,7 +14,7 @@
 [![CI](https://github.com/abd77o/devanvil/actions/workflows/ci.yml/badge.svg)](https://github.com/abd77o/devanvil/actions/workflows/ci.yml)
 [![Node.js 20+](https://img.shields.io/badge/node-%3E%3D20.0.0-339933?style=flat-square)](https://nodejs.org)
 [![TypeScript Strict](https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square)](tsconfig.json)
-[![Tests Passing](https://img.shields.io/badge/tests-64%2F64%20passing-10b981?style=flat-square)](tests/)
+[![Tests Passing](https://img.shields.io/badge/tests-95%2F95%20passing-10b981?style=flat-square)](tests/)
 [![MCP Server](https://img.shields.io/badge/MCP_Server-16_Offline_Tools-38bdf8?style=flat-square)](#ai-agent-mcp-server)
 [![DevAnvil MCP server](https://glama.ai/mcp/servers/abd77o/devanvil/badges/score.svg)](https://glama.ai/mcp/servers/abd77o/devanvil)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square)](LICENSE)
@@ -78,8 +78,8 @@ devanvil serve
 
 ### Option 4: 1-Line Standalone Binary (SHA-256 Verified) or Docker (`read_only` + `cap_drop: ALL`)
 ```bash
-curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/main/install.sh | bash
-# or Docker:
+curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/v2.1.3/install.sh | bash
+# or Docker (with optional read-write volume for --workspace / plugins):
 git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d
 ```
 
@@ -243,17 +243,17 @@ devanvil openapi examples/petstore-openapi.yaml --serve --port 4321
   <img src="docs/architecture.png" alt="DevAnvil Clean 4-Layer Architecture" width="100%" />
 </div>
 
-See [docs/architecture.md](docs/architecture.md) for full details.
+See [docs/architecture.md](docs/architecture.md), [docs/API_REFERENCE.md](docs/API_REFERENCE.md), and [docs/PLUGINS.md](docs/PLUGINS.md) for full details.
 
 ---
 
 ## Security by Design
 
-Verified continuously by our dedicated adversarial security & integration test suite (`tests/` — **74/74 tests passing**). Full threat model & authentication guide in [SECURITY.md](SECURITY.md).
+Verified continuously by our dedicated adversarial security, hardening, UI DOM contract & integration test suite (`tests/` — **95/95 tests passing**). Full threat model & authentication guide in [SECURITY.md](SECURITY.md).
 
 - **Zero Runtime Dependencies (`"dependencies": {}`)**: `npm audit` reports **0 vulnerabilities** and zero transitive supply-chain surface.
-- **Loopback-First, DNS-Rebinding & Optional Token Auth**: Binds `127.0.0.1` by default, enforces a strict `Host` allowlist (`--allow-host`) and `Origin` guard across all `/api/*` and `/mcp` routes (including `GET`), isolates host `process.env` from HTTP `{{env.*}}` interpolation by default (`--allow-process-env` / `--env-allow`), and supports constant-time Bearer / `X-DevAnvil-Token` auth (`--auth-token auto` / `DEVANVIL_AUTH_TOKEN`) for LAN or Docker deployments.
-- **SSRF & Socket IP-Pinning Guard**: Blocks loopback, RFC1918, `169.254.169.254` (Cloud IMDS), CGNAT, NAT64, IPv4-mapped IPv6, and non-HTTP schemes by default; pins validated IPs on sockets; strips `Authorization`/`Cookie` on cross-origin redirects.
+- **Loopback-First, DNS-Rebinding & Optional Token Auth**: Binds `127.0.0.1` by default, enforces a strict `Host` allowlist (`--allow-host`) across `/api/*`, `/mcp`, `/mock/*`, and `/hook/*` and an `Origin` guard across `/api/*`, `/mcp`, and browser requests to `/hook/*`, isolates host `process.env` from HTTP `{{env.*}}` interpolation by default (`--allow-process-env` / `--env-allow`), confines HTTP `/mcp` filesystem scans to the workspace root (disabled on unauthenticated non-loopback binds), and supports constant-time Bearer / `X-DevAnvil-Token` auth (`--auth-token auto` / `DEVANVIL_AUTH_TOKEN`, plus `?token=` for SSE streams) for LAN or Docker deployments.
+- **SSRF & Dual-Stack Socket IP-Pinning Guard**: Blocks loopback, RFC1918, `169.254.169.254` (Cloud IMDS), CGNAT, NAT64, IPv4-mapped IPv6, and non-HTTP schemes by default; pins every validated DNS IP with dual-stack IPv6→IPv4 fallback; strips `Authorization`/`Cookie` on cross-origin redirects per RFC 9110 and surfaces a clear developer warning.
 - **Strict CSP & Zero `innerHTML`**: Served with `default-src 'self'; script-src 'self'; object-src 'none'` — zero inline scripts, zero external CDNs, zero unsafe DOM sinks.
 - **Prototype Pollution & Circular `$ref` Defense**: Null-prototype parsers across API/config/OpenAPI/`.env` inputs; data converters block `__proto__` while safely preserving legitimate `constructor`/`prototype` own keys.
 - **ReDoS, Zip-Bomb, Slowloris & Recorder Redaction**: Every built-in secret regex is verified ReDoS-safe; user regex runs inside an isolated `node:vm` 250ms sandbox; decompression capped at 10 MB; strict HTTP timeouts; Traffic Recorder truncates & scrubs secrets in both request and response bodies.

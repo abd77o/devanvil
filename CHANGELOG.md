@@ -2,6 +2,30 @@
 
 All notable changes to **DevAnvil** are documented in this file.
 
+## [2.1.3] - 2026-11-30
+
+### Security Hardening
+- **Expanded DNS-Rebinding & CSRF Defenses on `/mock/*` and `/hook/*`** (`src/server/app.ts`): Extended loopback `Host` allowlist validation (`isHostAllowed` / `--allow-host`) to `/mock/*` and `/hook/*`, and enforced browser `Origin` validation on `/hook/*` while preserving non-browser webhook provider delivery.
+- **HTTP `/mcp` Filesystem Scan Containment** (`src/server/mcp.ts`, `src/server/app.ts`): Confined `devanvil_scan_directory` over Streamable HTTP `/mcp` strictly within the server's `workspaceRoot` via `realpathSync`, and disabled it completely on unauthenticated non-loopback binds (`0.0.0.0` without `--auth-token`).
+- **Dual-Stack DNS Pinning with Safe Fallback (`IPv6 -> IPv4`)** (`src/core/security.ts`, `src/server/http-proxy.ts`, `src/server/ws-probe.ts`, `src/core/tls.ts`): Preserved all validated `resolvedAddresses` per DNS lookup and pinned each candidate on socket connections with automatic fallback on retryable connect errors (`ECONNREFUSED`/`ENETUNREACH`) — eliminating dual-stack failures without re-introducing DNS rebinding (TOCTOU).
+- **RFC 9110 Cross-Origin Redirect Warnings** (`src/server/http-proxy.ts`, `src/ui/tools-network.js`): Retained strict stripping of `Authorization`, `Cookie`, and `Proxy-Authorization` headers across origin changes while surfacing explicit developer `warnings[]` in the proxy response and API Studio UI.
+- **Record-as-Mock Redaction & Mock Body Cap** (`src/server/mock-store.ts`, `src/server/recorder-store.ts`, `src/server/routes/network-routes.ts`): Enforced a `256 KB` body cap on `MockStore.create`/`update`, redacted credentials via `truncateAndRedactBody` before persisting `recordAsMock` captures, and returned `skippedCount`/`truncated` on `POST /api/mocks/import` and `POST /api/openapi/mount`.
+- **Sanitized HTTP `500` Responses, `--verbose` Logging & URI Guards** (`src/server/app.ts`, `src/server/routes/workspace-routes.ts`, `src/cli.ts`): Classified internal storage/runtime failures as sanitized `500` responses without leaking absolute filesystem paths (with full stderr logging via `--verbose` / `DEVANVIL_VERBOSE=1`), and guarded all `decodeURIComponent` calls in plugin routes with clean `400` responses.
+
+### Reliability, Performance & Stability
+- **Bounded `WebhookStore` Memory & Prompt SSE Teardown** (`src/server/webhook-store.ts`, `src/server/app.ts`, `src/cli.ts`): Enforced `64 KB` per-webhook body limits (`413` on overflow) and an `8 MB` global cap with oldest-event eviction; added `closeAllStreams()` to tear down active SSE subscribers/heartbeats immediately on `app.stop()`, plus idempotent `shuttingDown` signal guards on `SIGINT`/`SIGTERM`.
+- **Pipeline Expansion & Trace Preview Caps** (`src/core/pipeline.ts`): Added a `4 MB` per-step output growth cap (neutralizing exponential expansion DoS) and `16 KB` intermediate trace preview truncation while keeping full final outputs below `4 MB` intact.
+- **Worker Leak Fix & LoadTester Fail-Fast** (`src/server/plugin-loader.ts`, `src/server/load-tester.ts`, `src/server/http-proxy.ts`): Guarded `new Worker()` initialization with idempotent `release()` so `activeWorkers` never leaks; added a shared `aborted` fail-fast flag and `discardBody: true` in `executeLoadTest`.
+- **SQL Formatter Multi-Word Join Fix** (`src/core/converters/jsonpath-sql.ts`): Replaced sequential clause-breaking loop with a single longest-match alternation regex so `LEFT OUTER JOIN` / `INNER JOIN` / `UNION ALL` are never split across lines.
+
+### UX, CLI, Modularity & Documentation
+- **In-App Auth Modal & Authenticated Webhook SSE (`?token=`)** (`src/ui/app.js`, `src/ui/tools-network.js`): Replaced native `window.prompt` with a zero-`innerHTML` in-app modal (deduplicating concurrent `401` prompts via a shared promise) and appended `?token=` to Webhook `EventSource` URLs when session authentication is active.
+- **Aligned Secret Scanner Limits & Playground Parity** (`src/core/secrets.ts`, `docs/playground.js`): Aligned `DEFAULT_SCAN_MAX_CHARS = 512 KB` across `scanDirectory` and `scanSecrets`, added structured `skippedReasons` & `skippedDetails`, and synchronized all 17 `SECRET_RULES` in `docs/playground.js`.
+- **Large HAR 1.2 Imports (Up to `25 MB`) & Request Validation** (`src/core/importers.ts`, `src/server/http-utils.ts`, `src/server/routes/workspace-routes.ts`, `src/server/workspace-store.ts`, `src/core/runner.ts`): Raised HAR archive import support to `25 MB`, validated `SavedApiRequest` objects on collection creation/import, and added defensive checks in `runner.ts`.
+- **Single Version Source of Truth & CLI DX** (`src/core/version.ts`, `scripts/sync-version.mjs`, `src/cli.ts`, `src/cli/{args,help}.ts`): Centralized `DEVANVIL_VERSION` with automated drift checking (`scripts/sync-version.mjs --check`), added repeatable `--header` / `-H` on `devanvil load`, pre-validated `devanvil hash` algorithms before reading `stdin`, and added missing-file-path warnings in `readTextOrFile`.
+- **Modular Refactoring**: Split `src/core/converters.ts` (1,193 lines) into clean sub-modules under `src/core/converters/{helpers,yaml,toml,csv-query,schema,xml,jsonpath-sql}.ts` and extracted `src/cli/{args,help}.ts` with zero breaking API changes.
+- **Docs & Testing**: Added [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) and [`docs/PLUGINS.md`](docs/PLUGINS.md); updated `README.md`, `README.ar.md`, `SECURITY.md`, `CONTRIBUTING.md`, `docs/architecture.md`, `docker-compose.yml`, `ci.yml`, `release.yml`, and `scripts/e2e-ui.mjs`; added `tests/hardening.test.ts`, `tests/ui-contract.test.ts` (18-studio zero-dep DOM verification), and `tests/coverage.test.ts` — reaching **95 / 95 passing tests** across 18 suites.
+
 ## [2.1.2] - 2026-11-29
 
 ### Security Hardening

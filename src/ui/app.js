@@ -87,6 +87,72 @@
     }
   }
 
+  let pendingAuthPromise = null;
+
+  function promptAuthTokenModal() {
+    if (pendingAuthPromise) return pendingAuthPromise;
+    pendingAuthPromise = new Promise((resolve) => {
+      const backdrop = h('div', { class: 'modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'DevAnvil Authentication' });
+      const input = h('input', {
+        type: 'password',
+        placeholder: 'Paste Bearer / X-DevAnvil-Token…',
+        autocomplete: 'off',
+        style: { width: '100%' },
+      });
+      const finish = (val) => {
+        backdrop.remove();
+        pendingAuthPromise = null;
+        resolve(val);
+      };
+      const submitBtn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-primary',
+          onClick: () => finish(input.value.trim()),
+        },
+        'Authenticate',
+      );
+      const cancelBtn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-ghost',
+          onClick: () => finish(''),
+        },
+        'Cancel',
+      );
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          finish(input.value.trim());
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          finish('');
+        }
+      });
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) finish('');
+      });
+      const modal = h(
+        'div',
+        { class: 'cmd-modal', style: { padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' } },
+        h('div', { style: { fontWeight: '700', fontSize: '15px' } }, 'DevAnvil Server Authentication'),
+        h(
+          'div',
+          { style: { fontSize: '13px', color: 'var(--text-dim)' } },
+          'This server has --auth-token / DEVANVIL_AUTH_TOKEN enabled. Enter the token for this browser session:',
+        ),
+        input,
+        h('div', { class: 'row', style: { justifyContent: 'flex-end', gap: '8px' } }, cancelBtn, submitBtn),
+      );
+      backdrop.appendChild(modal);
+      document.body.appendChild(backdrop);
+      input.focus();
+    });
+    return pendingAuthPromise;
+  }
+
   async function api(path, options = {}) {
     const token = getSessionAuthToken();
     const init = {
@@ -103,7 +169,7 @@
     }
     let resp = await fetch(path, init);
     if (resp.status === 401 && !options._retriedAuth) {
-      const entered = window.prompt('DevAnvil server requires an auth token (--auth-token / DEVANVIL_AUTH_TOKEN):');
+      const entered = await promptAuthTokenModal();
       if (entered && entered.trim()) {
         setSessionAuthToken(entered.trim());
         return api(path, { ...options, _retriedAuth: true });
@@ -345,6 +411,17 @@
     return req;
   }
 
-  window.DevAnvil = { h, api, toast, copyText, registerTool, selectTool, openInApiStudio, consumePendingApiRequest };
+  window.DevAnvil = {
+    h,
+    api,
+    toast,
+    copyText,
+    registerTool,
+    selectTool,
+    openInApiStudio,
+    consumePendingApiRequest,
+    getSessionAuthToken,
+    setSessionAuthToken,
+  };
   window.addEventListener('DOMContentLoaded', boot);
 })();

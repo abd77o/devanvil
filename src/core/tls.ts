@@ -136,75 +136,93 @@ export async function inspectRemoteTls(
   });
   const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 6000, 500), 15_000);
   const startedAt = performance.now();
+  const cleanHost = parsed.hostname.replace(/^\[|\]$/g, '');
+  const candidates =
+    target.resolvedAddresses.length > 0
+      ? target.resolvedAddresses
+      : [{ address: target.resolvedAddress, family: target.family }];
 
-  return new Promise<RemoteTlsInspection>((resolve, reject) => {
-    let settled = false;
-    const finishErr = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      reject(err);
-    };
-
-    const cleanHost = parsed.hostname.replace(/^\[|\]$/g, '');
-    const socket = tls.connect(
-      {
-        host: target.resolvedAddress,
-        port,
-        ...(net.isIP(cleanHost) === 0 ? { servername: cleanHost } : {}),
-        rejectUnauthorized: false,
-        timeout: timeoutMs,
-      },
-      () => {
+  const attemptAddress = (addr: { address: string; family: 4 | 6 }): Promise<RemoteTlsInspection> =>
+    new Promise<RemoteTlsInspection>((resolve, reject) => {
+      let settled = false;
+      const finishErr = (err: Error) => {
         if (settled) return;
         settled = true;
-        try {
-          const handshakeMs = Math.round((performance.now() - startedAt) * 10) / 10;
-          const peer = socket.getPeerCertificate(true);
-          if (!peer || !peer.raw) {
+        socket.destroy();
+        reject(err);
+      };
+
+      const socket = tls.connect(
+        {
+          host: addr.address,
+          port,
+          ...(net.isIP(cleanHost) === 0 ? { servername: cleanHost } : {}),
+          rejectUnauthorized: false,
+          timeout: timeoutMs,
+        },
+        () => {
+          if (settled) return;
+          settled = true;
+          try {
+            const handshakeMs = Math.round((performance.now() - startedAt) * 10) / 10;
+            const peer = socket.getPeerCertificate(true);
+            if (!peer || !peer.raw) {
+              socket.destroy();
+              reject(new Error('Remote server did not present an X.509 certificate'));
+              return;
+            }
+
+            const chain: CertificateInspection[] = [];
+            const seen = new Set<string>();
+            let cursor: tls.DetailedPeerCertificate | undefined = peer;
+            let depth = 0;
+            while (cursor && cursor.raw && depth < 10) {
+              const x509 = new crypto.X509Certificate(cursor.raw);
+              if (seen.has(x509.fingerprint256)) break;
+              seen.add(x509.fingerprint256);
+              chain.push(inspectX509Object(x509));
+              cursor = cursor.issuerCertificate as tls.DetailedPeerCertificate | undefined;
+              depth++;
+            }
+
+            const cipher = socket.getCipher();
+            const result: RemoteTlsInspection = {
+              host: parsed.hostname,
+              port,
+              resolvedAddress: addr.address,
+              tlsProtocol: socket.getProtocol() ?? 'unknown',
+              cipherName: cipher?.name ?? 'unknown',
+              authorized: socket.authorized,
+              authorizationError: socket.authorizationError
+                ? String(socket.authorizationError)
+                : undefined,
+              handshakeMs,
+              leaf: chain[0]!,
+              chain,
+            };
+            socket.end();
+            resolve(result);
+          } catch (err) {
             socket.destroy();
-            reject(new Error('Remote server did not present an X.509 certificate'));
-            return;
+            reject(err instanceof Error ? err : new Error(String(err)));
           }
+        },
+      );
 
-          const chain: CertificateInspection[] = [];
-          const seen = new Set<string>();
-          let cursor: tls.DetailedPeerCertificate | undefined = peer;
-          let depth = 0;
-          while (cursor && cursor.raw && depth < 10) {
-            const x509 = new crypto.X509Certificate(cursor.raw);
-            if (seen.has(x509.fingerprint256)) break;
-            seen.add(x509.fingerprint256);
-            chain.push(inspectX509Object(x509));
-            cursor = cursor.issuerCertificate as tls.DetailedPeerCertificate | undefined;
-            depth++;
-          }
+      socket.on('timeout', () => finishErr(new Error(`TLS handshake timed out after ${timeoutMs}ms`)));
+      socket.on('error', (err) => finishErr(err));
+    });
 
-          const cipher = socket.getCipher();
-          const result: RemoteTlsInspection = {
-            host: parsed.hostname,
-            port,
-            resolvedAddress: target.resolvedAddress,
-            tlsProtocol: socket.getProtocol() ?? 'unknown',
-            cipherName: cipher?.name ?? 'unknown',
-            authorized: socket.authorized,
-            authorizationError: socket.authorizationError
-              ? String(socket.authorizationError)
-              : undefined,
-            handshakeMs,
-            leaf: chain[0]!,
-            chain,
-          };
-          socket.end();
-          resolve(result);
-        } catch (err) {
-          socket.destroy();
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
-      },
-    );
-
-    socket.on('timeout', () => finishErr(new Error(`TLS handshake timed out after ${timeoutMs}ms`)));
-    socket.on('error', (err) => finishErr(err));
-  });
+  let lastErr: unknown;
+  for (let i = 0; i < candidates.length; i++) {
+    try {
+      return await attemptAddress(candidates[i]!);
+    } catch (err) {
+      lastErr = err;
+      const code = (err as NodeJS.ErrnoException)?.code;
+      const retryable = code === 'ECONNREFUSED' || code === 'ENETUNREACH' || code === 'EHOSTUNREACH';
+      if (!retryable || i === candidates.length - 1) throw err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('TLS inspection failed');
 }

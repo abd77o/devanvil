@@ -3,6 +3,7 @@ import {
   importHarArchive,
   importHttpFile,
   importPostmanCollection,
+  MAX_HAR_BYTES,
   type RequestAssertion,
   type RequestExtraction,
   type SavedApiRequest,
@@ -51,7 +52,13 @@ export async function handleWorkspaceAndPluginRoutes(
   }
   const pluginRunMatch = /^\/api\/plugins\/([^/]+)\/run$/.exec(pathname);
   if (method === 'POST' && pluginRunMatch) {
-    const pluginId = decodeURIComponent(pluginRunMatch[1]!);
+    let pluginId: string;
+    try {
+      pluginId = decodeURIComponent(pluginRunMatch[1]!);
+    } catch {
+      sendJson(res, 400, { error: 'Malformed plugin id' }, denyIframe);
+      return true;
+    }
     const body = await readJsonBody(req);
     const opts =
       body.options && typeof body.options === 'object' && !Array.isArray(body.options)
@@ -68,7 +75,13 @@ export async function handleWorkspaceAndPluginRoutes(
   }
   const pluginSourceMatch = /^\/api\/plugins\/([^/]+)\/source$/.exec(pathname);
   if (pluginSourceMatch) {
-    const pluginId = decodeURIComponent(pluginSourceMatch[1]!);
+    let pluginId: string;
+    try {
+      pluginId = decodeURIComponent(pluginSourceMatch[1]!);
+    } catch {
+      sendJson(res, 400, { error: 'Malformed plugin id' }, denyIframe);
+      return true;
+    }
     if (method === 'GET') {
       sendJson(res, 200, pluginLoader.readPluginSource(pluginId), denyIframe);
       return true;
@@ -81,7 +94,13 @@ export async function handleWorkspaceAndPluginRoutes(
   }
   const pluginItemMatch = /^\/api\/plugins\/([^/]+)$/.exec(pathname);
   if (method === 'DELETE' && pluginItemMatch) {
-    const pluginId = decodeURIComponent(pluginItemMatch[1]!);
+    let pluginId: string;
+    try {
+      pluginId = decodeURIComponent(pluginItemMatch[1]!);
+    } catch {
+      sendJson(res, 400, { error: 'Malformed plugin id' }, denyIframe);
+      return true;
+    }
     const deleted = pluginLoader.deletePlugin(pluginId);
     sendJson(res, deleted ? 200 : 404, { deleted, plugins: pluginLoader.listPlugins() }, denyIframe);
     return true;
@@ -295,7 +314,7 @@ export async function handleWorkspaceAndPluginRoutes(
     return true;
   }
   if (method === 'POST' && pathname === '/api/import/collection') {
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req, MAX_HAR_BYTES + 1024 * 1024);
     const raw = asString(body.input);
     const fmt = asString(body.format, 'auto').toLowerCase();
     let imported;
@@ -305,7 +324,7 @@ export async function handleWorkspaceAndPluginRoutes(
     else {
       const trimmed = raw.trim();
       if (trimmed.startsWith('{')) {
-        const probe = safeJsonParse<Record<string, unknown>>(trimmed);
+        const probe = safeJsonParse<Record<string, unknown>>(trimmed, MAX_HAR_BYTES);
         imported = probe && 'log' in probe ? importHarArchive(trimmed) : importPostmanCollection(trimmed);
       } else {
         imported = importHttpFile(trimmed);

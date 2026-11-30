@@ -46,8 +46,11 @@ function redactJsonFields(val: unknown, depth = 0): unknown {
   return out;
 }
 
-function truncateAndRedactBody(raw: string): string {
-  const truncated = raw.slice(0, MAX_RECORDED_BODY_BYTES);
+export function truncateAndRedactBody(raw: string, maxBytes = MAX_RECORDED_BODY_BYTES): string {
+  const truncated =
+    Buffer.byteLength(raw, 'utf8') > maxBytes
+      ? Buffer.from(raw, 'utf8').subarray(0, maxBytes).toString('utf8')
+      : raw;
   if (!truncated) return truncated;
   let result = truncated;
   try {

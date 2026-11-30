@@ -82,11 +82,12 @@ export async function executeLoadTest(
   let succeeded = 0;
   let failed = 0;
   let nextIdx = 0;
+  let aborted = false;
 
   const startedAt = performance.now();
 
   async function worker(): Promise<void> {
-    while (true) {
+    while (!aborted) {
       const idx = nextIdx++;
       if (idx >= totalRequests) break;
       const t0 = performance.now();
@@ -99,9 +100,11 @@ export async function executeLoadTest(
             body: input.body,
             timeoutMs,
             followRedirects: true,
+            discardBody: true,
           },
           { allowPrivate: options.allowPrivate },
         );
+        if (aborted) break;
         const dt = performance.now() - t0;
         latencies.push(dt);
         totalBytes += resp.sizeBytes;
@@ -110,6 +113,7 @@ export async function executeLoadTest(
         if (resp.status >= 200 && resp.status < 400) succeeded++;
         else failed++;
       } catch (err) {
+        if (aborted) break;
         const dt = performance.now() - t0;
         latencies.push(dt);
         failed++;
@@ -117,8 +121,9 @@ export async function executeLoadTest(
         if (sampleErrors.length < 5) {
           sampleErrors.push(err instanceof Error ? err.message : String(err));
         }
-        // Fail fast if SSRF Guard blocks request on first attempt
-        if (idx === 0 && err instanceof Error && /SSRF Guard|Blocked protocol/i.test(err.message)) {
+        // Fail fast and halt all sibling workers if SSRF Guard blocks request
+        if (err instanceof Error && /SSRF Guard|Blocked protocol/i.test(err.message)) {
+          aborted = true;
           throw err;
         }
       }

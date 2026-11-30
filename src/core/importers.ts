@@ -241,12 +241,14 @@ export function importPostmanCollection(rawJson: string): ImportCollectionResult
   };
 }
 
+export const MAX_HAR_BYTES = 25 * 1024 * 1024; // 25 MB — real DevTools HAR captures regularly exceed 2 MB
+
 /**
  * Parses a browser DevTools HAR 1.2 archive into replayable DevAnvil API requests
  * AND instant offline Mock routes capturing real status codes and JSON/text responses!
  */
 export function importHarArchive(rawJson: string): ImportCollectionResult {
-  const parsed = safeJsonParse<Record<string, unknown>>(rawJson);
+  const parsed = safeJsonParse<Record<string, unknown>>(rawJson, MAX_HAR_BYTES);
   const log = parsed?.log && typeof parsed.log === 'object' ? (parsed.log as Record<string, unknown>) : null;
   const entries = log && Array.isArray(log.entries) ? log.entries : null;
   if (!entries) {

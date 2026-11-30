@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isDangerousKey } from './security.js';
+import { DEVANVIL_VERSION } from './version.js';
 
 export interface SecretRule {
   id: string;
@@ -93,12 +94,16 @@ function indexToLineCol(offsets: number[], index: number): { line: number; colum
   return { line: lineIdx + 1, column: index - offsets[lineIdx]! + 1 };
 }
 
+export const DEFAULT_SCAN_MAX_CHARS = 512 * 1024; // 524,288 chars — aligned with directory/staged byte cap
+const HARD_MAX_SCAN_CHARS = 4 * 1024 * 1024;
+
 export function scanSecrets(
   input: string,
-  options: { checkHighEntropy?: boolean; entropyThreshold?: number } = {},
+  options: { checkHighEntropy?: boolean; entropyThreshold?: number; maxChars?: number } = {},
 ): SecretScanResult {
-  if (input.length > 500_000) {
-    throw new Error('Secret scanner input exceeds 500,000 character safety limit');
+  const maxChars = Math.min(Math.max(options.maxChars ?? DEFAULT_SCAN_MAX_CHARS, 1024), HARD_MAX_SCAN_CHARS);
+  if (input.length > maxChars) {
+    throw new Error(`Secret scanner input exceeds ${maxChars.toLocaleString('en-US')} character safety limit`);
   }
 
   const checkEntropy = options.checkHighEntropy !== false;
@@ -336,10 +341,19 @@ export interface DirectorySecretFinding extends SecretFinding {
   file: string;
 }
 
+export type SkipReason = 'oversized' | 'binary' | 'ignored' | 'unreadable' | 'symlink' | 'empty';
+
+export interface SkippedFileEntry {
+  file: string;
+  reason: SkipReason;
+}
+
 export interface DirectoryScanResult {
   rootDir: string;
   scannedFiles: number;
   skippedFiles: number;
+  skippedReasons: Record<SkipReason, number>;
+  skippedDetails: SkippedFileEntry[];
   clean: boolean;
   totalFindings: number;
   summary: { critical: number; high: number; medium: number };
@@ -410,19 +424,35 @@ export function scanDirectory(
   }
   const stat = fs.statSync(rootDir);
   const maxFiles = Math.min(Math.max(options?.maxFiles ?? 2000, 1), 10_000);
-  const maxFileBytes = Math.min(Math.max(options?.maxFileBytes ?? 512 * 1024, 1024), 4 * 1024 * 1024);
+  const maxFileBytes = Math.min(Math.max(options?.maxFileBytes ?? DEFAULT_SCAN_MAX_CHARS, 1024), HARD_MAX_SCAN_CHARS);
   const respectGitignore = options?.respectGitignore !== false;
 
   const findings: DirectorySecretFinding[] = [];
   let scannedFiles = 0;
   let skippedFiles = 0;
+  const skippedReasons: Record<SkipReason, number> = {
+    oversized: 0,
+    binary: 0,
+    ignored: 0,
+    unreadable: 0,
+    symlink: 0,
+    empty: 0,
+  };
+  const skippedDetails: SkippedFileEntry[] = [];
+  const recordSkip = (file: string, reason: SkipReason) => {
+    skippedFiles++;
+    skippedReasons[reason]++;
+    if (skippedDetails.length < 100) {
+      skippedDetails.push({ file, reason });
+    }
+  };
 
   if (stat.isFile()) {
     if (stat.size > maxFileBytes) {
       throw new Error(`File exceeds max scan size (${maxFileBytes} bytes): ${targetDir}`);
     }
     const content = fs.readFileSync(rootDir, 'utf8');
-    const res = scanSecrets(content, { checkHighEntropy: options?.checkHighEntropy !== false });
+    const res = scanSecrets(content, { checkHighEntropy: options?.checkHighEntropy !== false, maxChars: maxFileBytes });
     scannedFiles = 1;
     for (const f of res.findings) {
       findings.push({ ...f, file: path.basename(rootDir) });
@@ -431,6 +461,8 @@ export function scanDirectory(
       rootDir: path.dirname(rootDir),
       scannedFiles,
       skippedFiles,
+      skippedReasons,
+      skippedDetails,
       clean: findings.length === 0,
       totalFindings: findings.length,
       summary: res.summary,
@@ -455,17 +487,17 @@ export function scanDirectory(
       const relPosix = path.relative(rootDir, fullPath).split(path.sep).join('/');
 
       if (entry.isSymbolicLink()) {
-        skippedFiles++;
+        recordSkip(relPosix, 'symlink');
         continue;
       }
 
       if (entry.isDirectory()) {
         if (DEFAULT_SKIP_DIRS.has(entry.name)) {
-          skippedFiles++;
+          recordSkip(relPosix, 'ignored');
           continue;
         }
         if (ignorePatterns.some((re) => re.test(relPosix))) {
-          skippedFiles++;
+          recordSkip(relPosix, 'ignored');
           continue;
         }
         walk(fullPath, depth + 1);
@@ -474,12 +506,16 @@ export function scanDirectory(
 
       if (!entry.isFile()) continue;
       const ext = path.extname(entry.name).toLowerCase();
-      if (BINARY_EXTS.has(ext) || entry.name === 'package-lock.json') {
-        skippedFiles++;
+      if (BINARY_EXTS.has(ext)) {
+        recordSkip(relPosix, 'binary');
+        continue;
+      }
+      if (entry.name === 'package-lock.json') {
+        recordSkip(relPosix, 'ignored');
         continue;
       }
       if (ignorePatterns.some((re) => re.test(relPosix))) {
-        skippedFiles++;
+        recordSkip(relPosix, 'ignored');
         continue;
       }
 
@@ -487,11 +523,15 @@ export function scanDirectory(
       try {
         fileStat = fs.statSync(fullPath);
       } catch {
-        skippedFiles++;
+        recordSkip(relPosix, 'unreadable');
         continue;
       }
-      if (fileStat.size === 0 || fileStat.size > maxFileBytes) {
-        skippedFiles++;
+      if (fileStat.size === 0) {
+        recordSkip(relPosix, 'empty');
+        continue;
+      }
+      if (fileStat.size > maxFileBytes) {
+        recordSkip(relPosix, 'oversized');
         continue;
       }
 
@@ -499,7 +539,7 @@ export function scanDirectory(
       try {
         buf = fs.readFileSync(fullPath);
       } catch {
-        skippedFiles++;
+        recordSkip(relPosix, 'unreadable');
         continue;
       }
       // Binary sniff (check first 4KB for NUL bytes)
@@ -512,13 +552,17 @@ export function scanDirectory(
         }
       }
       if (isBinary) {
-        skippedFiles++;
+        recordSkip(relPosix, 'binary');
         continue;
       }
 
-      scannedFiles++;
       const text = buf.toString('utf8');
-      const res = scanSecrets(text, { checkHighEntropy: options?.checkHighEntropy !== false });
+      if (text.length > maxFileBytes) {
+        recordSkip(relPosix, 'oversized');
+        continue;
+      }
+      scannedFiles++;
+      const res = scanSecrets(text, { checkHighEntropy: options?.checkHighEntropy !== false, maxChars: maxFileBytes });
       for (const f of res.findings) {
         findings.push({ ...f, file: relPosix });
       }
@@ -531,6 +575,8 @@ export function scanDirectory(
     rootDir,
     scannedFiles,
     skippedFiles,
+    skippedReasons,
+    skippedDetails,
     clean: findings.length === 0,
     totalFindings: findings.length,
     summary: {
@@ -552,7 +598,7 @@ export function scanGitStaged(
   options?: { maxFileBytes?: number; checkHighEntropy?: boolean },
 ): DirectoryScanResult {
   const rootDir = path.resolve(targetDir);
-  const maxFileBytes = Math.min(Math.max(options?.maxFileBytes ?? 512 * 1024, 1024), 4 * 1024 * 1024);
+  const maxFileBytes = Math.min(Math.max(options?.maxFileBytes ?? DEFAULT_SCAN_MAX_CHARS, 1024), HARD_MAX_SCAN_CHARS);
   const ignorePatterns = parseIgnoreFile(path.join(rootDir, '.devanvilignore'));
 
   let rawList: string;
@@ -570,15 +616,35 @@ export function scanGitStaged(
   const findings: DirectorySecretFinding[] = [];
   let scannedFiles = 0;
   let skippedFiles = 0;
+  const skippedReasons: Record<SkipReason, number> = {
+    oversized: 0,
+    binary: 0,
+    ignored: 0,
+    unreadable: 0,
+    symlink: 0,
+    empty: 0,
+  };
+  const skippedDetails: SkippedFileEntry[] = [];
+  const recordSkip = (file: string, reason: SkipReason) => {
+    skippedFiles++;
+    skippedReasons[reason]++;
+    if (skippedDetails.length < 100) {
+      skippedDetails.push({ file, reason });
+    }
+  };
 
   for (const relPosix of stagedFiles) {
     const ext = path.extname(relPosix).toLowerCase();
-    if (BINARY_EXTS.has(ext) || path.basename(relPosix) === 'package-lock.json') {
-      skippedFiles++;
+    if (BINARY_EXTS.has(ext)) {
+      recordSkip(relPosix, 'binary');
+      continue;
+    }
+    if (path.basename(relPosix) === 'package-lock.json') {
+      recordSkip(relPosix, 'ignored');
       continue;
     }
     if (ignorePatterns.some((re) => re.test(relPosix))) {
-      skippedFiles++;
+      recordSkip(relPosix, 'ignored');
       continue;
     }
 
@@ -588,12 +654,17 @@ export function scanGitStaged(
         cwd: rootDir,
         maxBuffer: maxFileBytes + 64 * 1024,
       });
-    } catch {
-      skippedFiles++;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      recordSkip(relPosix, code === 'ENOBUFS' ? 'oversized' : 'unreadable');
       continue;
     }
-    if (buf.length === 0 || buf.length > maxFileBytes) {
-      skippedFiles++;
+    if (buf.length === 0) {
+      recordSkip(relPosix, 'empty');
+      continue;
+    }
+    if (buf.length > maxFileBytes) {
+      recordSkip(relPosix, 'oversized');
       continue;
     }
     const sniffLen = Math.min(buf.length, 4096);
@@ -605,12 +676,17 @@ export function scanGitStaged(
       }
     }
     if (isBinary) {
-      skippedFiles++;
+      recordSkip(relPosix, 'binary');
       continue;
     }
 
+    const text = buf.toString('utf8');
+    if (text.length > maxFileBytes) {
+      recordSkip(relPosix, 'oversized');
+      continue;
+    }
     scannedFiles++;
-    const res = scanSecrets(buf.toString('utf8'), { checkHighEntropy: options?.checkHighEntropy !== false });
+    const res = scanSecrets(text, { checkHighEntropy: options?.checkHighEntropy !== false, maxChars: maxFileBytes });
     for (const f of res.findings) {
       findings.push({ ...f, file: relPosix });
     }
@@ -620,6 +696,8 @@ export function scanGitStaged(
     rootDir,
     scannedFiles,
     skippedFiles,
+    skippedReasons,
+    skippedDetails,
     clean: findings.length === 0,
     totalFindings: findings.length,
     summary: {
@@ -638,7 +716,7 @@ export function scanGitStaged(
  */
 export function formatSecretsAsSarif(
   findings: DirectorySecretFinding[],
-  toolVersion = '2.1.2',
+  toolVersion = DEVANVIL_VERSION,
 ): Record<string, unknown> {
   const rulesMap = new Map<string, { id: string; name: string; severity: string }>();
   for (const r of SECRET_RULES) {

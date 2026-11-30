@@ -254,23 +254,34 @@ export class PluginLoader {
 
     return new Promise<PluginRunResult>((resolve, reject) => {
       let settled = false;
+      let released = false;
       const release = () => {
+        if (released) return;
+        released = true;
         this.activeWorkers = Math.max(0, this.activeWorkers - 1);
       };
-      const worker = new Worker(WORKER_RUNNER_CODE, {
-        eval: true,
-        env: {},
-        workerData: {
-          pluginId: plugin.id,
-          wrapped,
-          timeoutMs: cappedTimeout,
-        },
-        resourceLimits: {
-          maxOldGenerationSizeMb: 48,
-          maxYoungGenerationSizeMb: 16,
-          codeRangeSizeMb: 16,
-        },
-      });
+
+      let worker: Worker;
+      try {
+        worker = new Worker(WORKER_RUNNER_CODE, {
+          eval: true,
+          env: {},
+          workerData: {
+            pluginId: plugin.id,
+            wrapped,
+            timeoutMs: cappedTimeout,
+          },
+          resourceLimits: {
+            maxOldGenerationSizeMb: 48,
+            maxYoungGenerationSizeMb: 16,
+            codeRangeSizeMb: 16,
+          },
+        });
+      } catch (spawnErr) {
+        release();
+        reject(spawnErr instanceof Error ? spawnErr : new Error(String(spawnErr)));
+        return;
+      }
 
       const killTimer = setTimeout(() => {
         if (settled) return;

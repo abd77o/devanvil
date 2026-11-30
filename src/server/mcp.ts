@@ -1,3 +1,5 @@
+import { existsSync, realpathSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
 import * as readline from 'node:readline';
 import { checkOpenApiContractDrift } from '../core/contract-drift.js';
 import { convertData, type DataFormat } from '../core/converters.js';
@@ -14,6 +16,15 @@ import { analyzeEnvFile, formatSecretsAsSarif, scanDirectory, scanSecrets } from
 import { safeJsonParse } from '../core/security.js';
 import { analyzeSqlExplain } from '../core/sql-explain.js';
 import { inspectPemCertificates } from '../core/tls.js';
+import { DEVANVIL_VERSION } from '../core/version.js';
+
+export interface McpExecutionContext {
+  transport?: 'stdio' | 'http';
+  /** When set over HTTP transport, restricts filesystem-scanning tools to paths inside this root. */
+  workspaceRoot?: string;
+  /** Explicitly controls whether filesystem-touching tools (devanvil_scan_directory) may run over HTTP. */
+  allowFilesystemTools?: boolean;
+}
 
 export interface McpToolDefinition {
   name: string;
@@ -36,7 +47,7 @@ export interface JsonRpcResponse {
 }
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
-export const MCP_SERVER_VERSION = '2.1.2';
+export const MCP_SERVER_VERSION = DEVANVIL_VERSION;
 
 export const MCP_TOOLS: McpToolDefinition[] = [
   {
@@ -247,7 +258,11 @@ function reqString(args: Record<string, unknown>, key: string): string {
   return val;
 }
 
-export function executeMcpTool(name: string, rawArgs: Record<string, unknown> | undefined): unknown {
+export function executeMcpTool(
+  name: string,
+  rawArgs: Record<string, unknown> | undefined,
+  ctx: McpExecutionContext = {},
+): unknown {
   const args = rawArgs ?? {};
   switch (name) {
     case 'devanvil_scan_secrets':
@@ -256,7 +271,27 @@ export function executeMcpTool(name: string, rawArgs: Record<string, unknown> | 
       });
 
     case 'devanvil_scan_directory': {
-      const scan = scanDirectory(reqString(args, 'directory'));
+      const requestedDir = reqString(args, 'directory');
+      if (ctx.transport === 'http') {
+        if (ctx.allowFilesystemTools === false) {
+          throw new Error(
+            'devanvil_scan_directory is disabled on unauthenticated network HTTP MCP endpoints (use stdio MCP or start with --auth-token)',
+          );
+        }
+        const root = resolve(ctx.workspaceRoot ?? process.cwd());
+        const realRoot = existsSync(root) ? realpathSync(root) : root;
+        const resolvedTarget = resolve(root, requestedDir);
+        if (!existsSync(resolvedTarget)) {
+          throw new Error(`Directory not found inside workspace root: ${requestedDir}`);
+        }
+        const realTarget = realpathSync(resolvedTarget);
+        if (realTarget !== realRoot && !realTarget.startsWith(`${realRoot}${sep}`)) {
+          throw new Error('Blocked path outside workspace root on HTTP MCP transport');
+        }
+        const scan = scanDirectory(realTarget);
+        return args.sarif === true ? formatSecretsAsSarif(scan.findings, MCP_SERVER_VERSION) : scan;
+      }
+      const scan = scanDirectory(requestedDir);
       if (args.sarif === true) {
         return formatSecretsAsSarif(scan.findings, MCP_SERVER_VERSION);
       }
@@ -387,7 +422,7 @@ export function executeMcpTool(name: string, rawArgs: Record<string, unknown> | 
  * Pure JSON-RPC 2.0 dispatcher for DevAnvil MCP Server.
  * Returns null for notifications (which must not emit a response per JSON-RPC 2.0).
  */
-export function handleMcpMessage(msg: JsonRpcRequest): JsonRpcResponse | null {
+export function handleMcpMessage(msg: JsonRpcRequest, ctx: McpExecutionContext = {}): JsonRpcResponse | null {
   const isNotification = msg.id === undefined;
   const id = msg.id ?? null;
 
@@ -431,7 +466,7 @@ export function handleMcpMessage(msg: JsonRpcRequest): JsonRpcResponse | null {
           ? (params.arguments as Record<string, unknown>)
           : {};
       try {
-        const result = executeMcpTool(toolName, toolArgs);
+        const result = executeMcpTool(toolName, toolArgs, ctx);
         return {
           jsonrpc: '2.0',
           id,

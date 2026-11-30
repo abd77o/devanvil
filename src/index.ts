@@ -1,3 +1,4 @@
+export * from './core/version.js';
 export * from './core/security.js';
 export * from './core/encoding.js';
 export * from './core/crypto.js';

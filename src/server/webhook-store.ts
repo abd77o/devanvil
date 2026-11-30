@@ -13,38 +13,108 @@ export interface WebhookEvent {
   body: string;
   contentType: string;
   sizeBytes: number;
+  truncated?: boolean;
   remoteAddress: string;
 }
 
+export const MAX_WEBHOOK_BODY_BYTES = 64 * 1024; // 64 KB per webhook payload
+export const MAX_TOTAL_WEBHOOK_BYTES = 8 * 1024 * 1024; // 8 MB global cap across all channels
 const MAX_EVENTS_PER_CHANNEL = 100;
 const MAX_CHANNELS = 50;
 const MAX_SSE_CLIENTS = 50;
 
+function estimateEventBytes(ev: WebhookEvent): number {
+  let bytes = Buffer.byteLength(ev.body, 'utf8') + Buffer.byteLength(ev.path, 'utf8') + 256;
+  for (const [k, v] of Object.entries(ev.headers)) {
+    bytes += k.length + v.length + 8;
+  }
+  for (const [k, v] of Object.entries(ev.query)) {
+    bytes += k.length + v.length + 8;
+  }
+  return bytes;
+}
+
+interface ActiveListener {
+  res: ServerResponse;
+  heartbeat: ReturnType<typeof setInterval>;
+}
+
 export class WebhookStore {
   private channels = new Map<string, WebhookEvent[]>();
-  private listeners = new Map<string, Set<ServerResponse>>();
+  private eventByteSizes = new WeakMap<WebhookEvent, number>();
+  private totalBytes = 0;
+  private listeners = new Map<string, Set<ActiveListener>>();
+
+  private removeEventCost(ev: WebhookEvent): void {
+    const cost = this.eventByteSizes.get(ev) ?? 0;
+    this.totalBytes = Math.max(0, this.totalBytes - cost);
+  }
+
+  private evictChannel(channel: string): void {
+    const list = this.channels.get(channel);
+    if (list) {
+      for (const ev of list) this.removeEventCost(ev);
+    }
+    this.channels.delete(channel);
+  }
+
+  private enforceMemoryBudget(): void {
+    while (this.totalBytes > MAX_TOTAL_WEBHOOK_BYTES) {
+      let oldestChannel: string | undefined;
+      let oldestTime = Infinity;
+      for (const [ch, list] of this.channels.entries()) {
+        if (list.length === 0) continue;
+        const tail = list[list.length - 1]!;
+        const ts = Date.parse(tail.receivedAt) || 0;
+        if (ts < oldestTime) {
+          oldestTime = ts;
+          oldestChannel = ch;
+        }
+      }
+      if (!oldestChannel) break;
+      const list = this.channels.get(oldestChannel)!;
+      const evicted = list.pop();
+      if (evicted) this.removeEventCost(evicted);
+      if (list.length === 0) this.channels.delete(oldestChannel);
+    }
+  }
 
   capture(input: Omit<WebhookEvent, 'id' | 'receivedAt'>): WebhookEvent {
     const channel = assertSafeChannelName(input.channel);
     if (!this.channels.has(channel) && this.channels.size >= MAX_CHANNELS) {
-      // Evict oldest channel to stay bounded
       const oldestKey = this.channels.keys().next().value;
-      if (oldestKey) this.channels.delete(oldestKey);
+      if (oldestKey) this.evictChannel(oldestKey);
+    }
+
+    let body = input.body;
+    let truncated = false;
+    if (Buffer.byteLength(body, 'utf8') > MAX_WEBHOOK_BODY_BYTES) {
+      body = Buffer.from(body, 'utf8').subarray(0, MAX_WEBHOOK_BODY_BYTES).toString('utf8');
+      truncated = true;
     }
 
     const event: WebhookEvent = {
       ...input,
       channel,
+      body,
+      sizeBytes: Buffer.byteLength(body, 'utf8'),
+      ...(truncated ? { truncated: true } : {}),
       id: generateUuidV7(),
       receivedAt: new Date().toISOString(),
     };
 
+    const cost = estimateEventBytes(event);
+    this.eventByteSizes.set(event, cost);
+    this.totalBytes += cost;
+
     const list = this.channels.get(channel) ?? [];
     list.unshift(event);
-    if (list.length > MAX_EVENTS_PER_CHANNEL) {
-      list.length = MAX_EVENTS_PER_CHANNEL;
+    while (list.length > MAX_EVENTS_PER_CHANNEL) {
+      const removed = list.pop();
+      if (removed) this.removeEventCost(removed);
     }
     this.channels.set(channel, list);
+    this.enforceMemoryBudget();
 
     this.broadcast(channel, 'webhook', event);
     return event;
@@ -65,8 +135,16 @@ export class WebhookStore {
 
   clear(rawChannel: string): void {
     const channel = assertSafeChannelName(rawChannel);
+    const prev = this.channels.get(channel);
+    if (prev) {
+      for (const ev of prev) this.removeEventCost(ev);
+    }
     this.channels.set(channel, []);
     this.broadcast(channel, 'cleared', { channel });
+  }
+
+  totalBytesStored(): number {
+    return this.totalBytes;
   }
 
   totalListeners(): number {
@@ -89,38 +167,64 @@ export class WebhookStore {
       set = new Set();
       this.listeners.set(channel, set);
     }
-    set.add(res);
 
     const heartbeat = setInterval(() => {
       if (!res.writableEnded) {
         try {
           res.write(': heartbeat\n\n');
         } catch {
-          set?.delete(res);
+          cleanup();
         }
       }
     }, 20_000);
     heartbeat.unref();
 
-    return () => {
+    const entry: ActiveListener = { res, heartbeat };
+    set.add(entry);
+
+    const cleanup = () => {
       clearInterval(heartbeat);
-      set?.delete(res);
+      set?.delete(entry);
       if (set && set.size === 0) {
         this.listeners.delete(channel);
       }
     };
+
+    return cleanup;
+  }
+
+  /**
+   * Cleanly ends every active SSE response and clears all heartbeat timers so
+   * `server.close()` completes immediately during SIGINT / SIGTERM shutdown.
+   */
+  closeAllStreams(): void {
+    for (const set of this.listeners.values()) {
+      for (const entry of set) {
+        clearInterval(entry.heartbeat);
+        try {
+          if (!entry.res.writableEnded) {
+            entry.res.end();
+          }
+        } catch {
+          // Ignore already-closed sockets
+        }
+      }
+      set.clear();
+    }
+    this.listeners.clear();
   }
 
   private broadcast(channel: string, eventName: string, payload: unknown): void {
     const set = this.listeners.get(channel);
     if (!set || set.size === 0) return;
     const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
-    for (const res of set) {
-      if (!res.writableEnded) {
+    for (const entry of Array.from(set)) {
+      if (!entry.res.writableEnded) {
         try {
-          res.write(frame);
+          entry.res.write(frame);
         } catch {
-          set.delete(res);
+          clearInterval(entry.heartbeat);
+          set.delete(entry);
         }
       }
     }

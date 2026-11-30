@@ -211,6 +211,18 @@
         if (lastResponse.redirects > 0) {
           statusMeta.appendChild(h('span', { class: 'badge badge-info' }, `${lastResponse.redirects} redirect(s)`));
         }
+        if (Array.isArray(lastResponse.warnings) && lastResponse.warnings.length > 0) {
+          statusMeta.appendChild(
+            h(
+              'span',
+              {
+                class: 'badge badge-warn',
+                title: lastResponse.warnings.join(' | '),
+              },
+              `${lastResponse.warnings.length} warning(s)`,
+            ),
+          );
+        }
 
         if (respTab === 'headers') {
           responseContent.textContent = Object.entries(lastResponse.headers)
@@ -218,7 +230,15 @@
             .join('\n');
         } else if (respTab === 'timings') {
           responseContent.textContent = JSON.stringify(
-            { finalUrl: lastResponse.finalUrl, contentType: lastResponse.contentType, sizeBytes: lastResponse.sizeBytes, timings: lastResponse.timings },
+            {
+              finalUrl: lastResponse.finalUrl,
+              contentType: lastResponse.contentType,
+              sizeBytes: lastResponse.sizeBytes,
+              timings: lastResponse.timings,
+              ...(Array.isArray(lastResponse.warnings) && lastResponse.warnings.length > 0
+                ? { warnings: lastResponse.warnings }
+                : {}),
+            },
             null,
             2,
           );
@@ -674,7 +694,9 @@
         try {
           const data = await api(`/api/webhooks/${encodeURIComponent(activeChannel)}`);
           renderWebhookEvents(data.events || []);
-          sseSource = new EventSource(`/api/webhooks/${encodeURIComponent(activeChannel)}/stream`);
+          const tok = typeof window.DevAnvil.getSessionAuthToken === 'function' ? window.DevAnvil.getSessionAuthToken() : '';
+          const streamUrl = `/api/webhooks/${encodeURIComponent(activeChannel)}/stream${tok ? `?token=${encodeURIComponent(tok)}` : ''}`;
+          sseSource = new EventSource(streamUrl);
           sseSource.addEventListener('connected', () => {
             sseBadge.textContent = 'SSE Live';
             sseBadge.className = 'badge badge-ok';

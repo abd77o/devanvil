@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to build & publish (e.g. v2.1.0)'
+        description: 'Release tag to build & publish (e.g. v2.1.3)'
         required: true
-        default: 'v2.1.0'
+        default: 'v2.1.3'
         type: string
       skip_npm:
         description: 'Skip npm publish step (useful when version is already on npm)'
@@ -61,10 +61,11 @@ jobs:
           npm run typecheck
           npm test
 
-      - name: Verify zero runtime dependencies & clean secret scan
+      - name: Verify zero runtime dependencies, version sync & clean secret scan
         run: |
           node -e "const p = require('./package.json'); if (Object.keys(p.dependencies || {}).length !== 0) process.exit(1);"
-          node dist/cli.js scan .
+          node scripts/sync-version.mjs --check
+          node dist/cli.js scan . --fail-on-findings
 
       - name: Publish to npm (OIDC Trusted Publisher or NPM_TOKEN, idempotent)
         if: inputs.skip_npm != true

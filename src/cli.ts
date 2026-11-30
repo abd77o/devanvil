@@ -34,6 +34,8 @@ import { analyzeEnvFile, formatSecretsAsSarif, scanDirectory, scanGitStaged, sca
 import { isLoopbackBindHost, safeJsonParse } from './core/security.js';
 import { analyzeSqlExplain } from './core/sql-explain.js';
 import { inspectPemCertificates, inspectRemoteTls } from './core/tls.js';
+import { c, parseArgs, parseHeaderFlags, readStdinIfPiped, readTextOrFile } from './cli/args.js';
+import { printHelp } from './cli/help.js';
 import { createDevAnvilServer, DEVANVIL_VERSION } from './server/app.js';
 import { executeLoadTest } from './server/load-tester.js';
 import { startMcpStdioServer } from './server/mcp.js';
@@ -41,152 +43,9 @@ import { PluginLoader } from './server/plugin-loader.js';
 import { WorkspaceStore } from './server/workspace-store.js';
 
 const VERSION = DEVANVIL_VERSION;
-const USE_COLOR = !process.env.NO_COLOR && process.stdout.isTTY;
-const c = {
-  bold: (s: string) => (USE_COLOR ? `\x1b[1m${s}\x1b[0m` : s),
-  amber: (s: string) => (USE_COLOR ? `\x1b[33m${s}\x1b[0m` : s),
-  cyan: (s: string) => (USE_COLOR ? `\x1b[36m${s}\x1b[0m` : s),
-  green: (s: string) => (USE_COLOR ? `\x1b[32m${s}\x1b[0m` : s),
-  red: (s: string) => (USE_COLOR ? `\x1b[31m${s}\x1b[0m` : s),
-  dim: (s: string) => (USE_COLOR ? `\x1b[2m${s}\x1b[0m` : s),
-};
-
-interface ParsedArgs {
-  positionals: string[];
-  flags: Record<string, string | boolean>;
-}
-
-function parseArgs(argv: string[]): ParsedArgs {
-  const positionals: string[] = [];
-  const flags: Record<string, string | boolean> = {};
-  for (let i = 0; i < argv.length; i++) {
-    const token = argv[i]!;
-    if (token === '--') {
-      positionals.push(...argv.slice(i + 1));
-      break;
-    }
-    if (token.startsWith('--')) {
-      const eq = token.indexOf('=');
-      if (eq !== -1) {
-        flags[token.slice(2, eq)] = token.slice(eq + 1);
-      } else {
-        const key = token.slice(2);
-        const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith('-')) {
-          flags[key] = next;
-          i++;
-        } else {
-          flags[key] = true;
-        }
-      }
-    } else if (token.startsWith('-') && token.length === 2) {
-      const key = token.slice(1);
-      const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith('-')) {
-        flags[key] = next;
-        i++;
-      } else {
-        flags[key] = true;
-      }
-    } else {
-      positionals.push(token);
-    }
-  }
-  return { positionals, flags };
-}
-
-async function readStdinIfPiped(): Promise<string> {
-  if (process.stdin.isTTY) return '';
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-async function readTextOrFile(arg: string | undefined): Promise<string> {
-  if (!arg || arg === '-') return readStdinIfPiped();
-  if (existsSync(arg)) return readFileSync(arg, 'utf8');
-  return arg;
-}
-
-function printHelp(): void {
-  console.log(`
-${c.bold(c.amber('DevAnvil'))} ${c.dim(`v${VERSION}`)} — Local-first, zero-dependency developer workbench & CLI
-
-${c.bold('USAGE')}
-  devanvil [command] [options]
-
-${c.bold('COMMANDS')}
-  ${c.cyan('serve')}                         Launch Local Dev Studio Web App, Mock & Webhook Server
-    --port, -p <port>           Port to listen on (default: 4321)
-    --host, -H <host>           Bind host (default: 127.0.0.1; use 0.0.0.0 for Docker/LAN)
-    --workspace, -w <file>      Persist collections, environments & mocks in Git-friendly JSON
-    --plugins-dir <dir>         Custom directory for sandboxed JS plugins
-    --auth-token <tok|auto>     Require Bearer / X-DevAnvil-Token on /api/* and POST /mcp
-    --allow-host <h1,h2>        Additional Host header(s) allowed by DNS-rebinding guard
-    --allow-private-proxy       Allow API Studio proxy to target localhost/private IPs
-    --allow-process-env         Expose host process.env to HTTP {{env.*}} interpolation (off by default)
-    --env-allow <K1,K2>         Restrict HTTP {{env.*}} interpolation to listed env variable names
-    --deny-iframe               Send X-Frame-Options: DENY & frame-ancestors 'none'
-
-  ${c.cyan('mcp')}                           Start local MCP Server over stdio (Claude Code / Cursor / Windsurf)
-  ${c.cyan('run')} <workspace.json>          Run API Collection with chaining, assertions & JUnit XML (--env, --junit)
-  ${c.cyan('load')} <url>                    Concurrent HTTP load & latency benchmark (-c, -n, --max-p95, --max-error-rate)
-  ${c.cyan('drift')} <spec> <M> <path> <res> Verify HTTP response JSON against OpenAPI 3.x schema (--status)
-  ${c.cyan('pkce')} [--endpoint <url>]       Generate OAuth 2.1 PKCE (S256) verifier/challenge & authorize URL
-  ${c.cyan('proto')} <hex|base64> [--schema] Decode raw Protobuf wire-format payload with optional .proto schema
-  ${c.cyan('explain')} [plan.json]           Analyze PostgreSQL EXPLAIN JSON or SQLite query plan for bottlenecks
-  ${c.cyan('logs')} [logfile]                Analyze NDJSON/server logs (error fingerprinting, P95 latency, secrets)
-  ${c.cyan('plugins')} <list|scaffold|run>   Manage & run Worker+VM sandboxed local plugins (~/.devanvil/plugins)
-  ${c.cyan('tls')} <host[:port]|cert.pem>    Inspect live TLS certificate chain or local PEM certificates
-  ${c.cyan('openapi')} <specFile> [--serve]  Parse OpenAPI 3.x/Swagger & optionally boot live Mock Server!
-  ${c.cyan('import')} <postman|har|http> <f> Convert Postman v2.1, HAR 1.2, or .http into DevAnvil JSON
-  ${c.cyan('scan')} [file|dir|text]          Scan file, stdin, OR full directory for leaked secrets
-    --staged                    Scan only git staged files (pre-commit gate)
-    --redact                    Output safe redacted text (for file/stdin)
-    --sarif                     Output SARIF 2.1.0 JSON for GitHub Code Scanning
-  ${c.cyan('env')} <file> [--example f]      Validate .env file syntax, duplicates & .env.example drift
-  ${c.cyan('tokens')} [file|text] [--compact] Estimate LLM tokens & cost across Claude/GPT/Gemini/Llama
-  ${c.cyan('jwt')} <decode|sign|verify>      Inspect, audit, sign, or verify JWT tokens
-  ${c.cyan('convert')} --from <f> --to <t>   Convert JSON/YAML/TOML/XML/CSV/Query -> JSON/YAML/TOML/XML/CSV/TS/Schema
-  ${c.cyan('hash')} <algo> [text]            Compute SHA-256/512/BLAKE2b/HMAC (--secret <key>)
-  ${c.cyan('aes')} <encrypt|decrypt>         Authenticated AES-256-GCM encryption (--key <passphrase>)
-  ${c.cyan('encode')} <codec> [text]         Encode (base64, base64url, hex, url, html, gzip-base64, ...)
-  ${c.cyan('decode')} <codec> [text]         Decode using any supported codec
-  ${c.cyan('id')} [uuidv7|uuidv4|ulid|nanoid|apikey] [--count N]
-  ${c.cyan('password')} [--length 24] [--count 1] [--no-symbols]
-  ${c.cyan('cron')} "<expr>" [--next 5]      Describe cron expression & compute upcoming UTC runs
-  ${c.cyan('time')} [now|epoch|iso]          Inspect/convert timestamps across formats
-  ${c.cyan('cidr')} <ip/prefix>              IPv4 CIDR subnet & binary calculator
-  ${c.cyan('chmod')} <755|rwxr-xr-x>         Linux permission converter
-  ${c.cyan('contrast')} <fgHex> <bgHex>      WCAG 2.1 AA/AAA color contrast checker
-  ${c.cyan('diff')} <fileA> <fileB> [--json] Line diff or semantic JSON structural diff
-  ${c.cyan('regex')} <pattern> <text>        Safe timeout-guarded regex test + ReDoS analysis
-  ${c.cyan('sql')} [query]                   Format SQL query
-  ${c.cyan('curl')} "<curl cmd>"             Parse cURL & generate Fetch/Python/Go snippets
-  ${c.cyan('pipe')} <op1,op2,...> [input]    Run a composable transformation pipeline
-
-${c.bold('EXAMPLES')}
-  devanvil serve --port 4321 --workspace ./devanvil.json
-  devanvil mcp
-  devanvil run devanvil.json --env Staging --junit report.xml
-  devanvil load https://httpbin.org/get -c 10 -n 50 --max-p95 250
-  devanvil drift openapi.yaml GET /pets/42 response.json --status 200
-  devanvil pkce --endpoint https://auth.example.com/authorize --client-id my-app
-  devanvil proto 089601120774657374696e67
-  devanvil explain query-plan.json
-  cat app.log | devanvil logs
-  devanvil plugins scaffold my-formatter
-  devanvil tls example.com
-  devanvil scan --staged --sarif
-  devanvil openapi petstore.yaml --serve --port 4321
-  devanvil id uuidv7 --count 5
-`);
-}
 
 async function main(): Promise<void> {
-  const { positionals, flags } = parseArgs(process.argv.slice(2));
+  const { positionals, flags, multiFlags } = parseArgs(process.argv.slice(2));
   const cmd = positionals[0];
 
   if (flags.version || flags.v || cmd === 'version') {
@@ -233,6 +92,7 @@ async function main(): Promise<void> {
         ? randomBytes(24).toString('hex')
         : rawAuthToken.trim() || undefined;
     const denyIframe = Boolean(flags['deny-iframe']);
+    const verbose = Boolean(flags.verbose || process.env.DEVANVIL_VERBOSE === '1');
     const workspaceFile =
       typeof (flags.workspace ?? flags.w) === 'string'
         ? String(flags.workspace ?? flags.w)
@@ -255,6 +115,7 @@ async function main(): Promise<void> {
       allowedHosts,
       authToken,
       denyIframe,
+      verbose,
       workspaceFile,
       pluginsDir,
     });
@@ -291,8 +152,15 @@ async function main(): Promise<void> {
     console.log(`  ${c.dim('100% offline · zero telemetry · zero runtime dependencies · 18 studios')}`);
     console.log('');
 
+    let shuttingDown = false;
     const shutdown = () => {
-      void app.stop().then(() => process.exit(0));
+      if (shuttingDown) {
+        process.exit(0);
+      }
+      shuttingDown = true;
+      const forceExit = setTimeout(() => process.exit(0), 2000);
+      forceExit.unref();
+      void app.stop().finally(() => process.exit(0));
     };
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
@@ -366,17 +234,20 @@ async function main(): Promise<void> {
   if (cmd === 'load') {
     const targetUrl = positionals[1];
     if (!targetUrl) {
-      throw new Error('Usage: devanvil load <url> [-c 10] [-n 50] [--method GET] [--max-p95 250] [--min-rps 20] [--allow-private]');
+      throw new Error('Usage: devanvil load <url> [-c 10] [-n 50] [--method GET] [--header "K: V"] [--max-p95 250] [--min-rps 20] [--allow-private]');
     }
     const maxP95Ms = flags['max-p95'] !== undefined ? Number(flags['max-p95']) : undefined;
     const minRps = flags['min-rps'] !== undefined ? Number(flags['min-rps']) : undefined;
     const maxErrorRatePct = flags['max-error-rate'] !== undefined ? Number(flags['max-error-rate']) : undefined;
     const hasThresholds = maxP95Ms !== undefined || minRps !== undefined || maxErrorRatePct !== undefined;
+    const headerEntries = [...(multiFlags.header ?? []), ...(multiFlags.H ?? [])];
+    const headers = headerEntries.length > 0 ? parseHeaderFlags(headerEntries) : undefined;
 
     const report = await executeLoadTest(
       {
         method: String(flags.method ?? flags.m ?? 'GET'),
         url: targetUrl,
+        ...(headers ? { headers } : {}),
         totalRequests: Number(flags.n ?? flags.requests ?? 50),
         concurrency: Number(flags.c ?? flags.concurrency ?? 10),
         body: typeof flags.body === 'string' ? flags.body : undefined,
@@ -502,8 +373,15 @@ async function main(): Promise<void> {
       for (const ep of parsed.endpoints) {
         console.log(`  ${c.cyan(ep.method.padEnd(7))} ${info.url}/mock${ep.mockPath}  (${ep.responseStatus})`);
       }
+      let shuttingDown = false;
       const shutdown = () => {
-        void app.stop().then(() => process.exit(0));
+        if (shuttingDown) {
+          process.exit(0);
+        }
+        shuttingDown = true;
+        const forceExit = setTimeout(() => process.exit(0), 2000);
+        forceExit.unref();
+        void app.stop().finally(() => process.exit(0));
       };
       process.on('SIGINT', shutdown);
       process.on('SIGTERM', shutdown);
@@ -624,6 +502,10 @@ async function main(): Promise<void> {
 
   if (cmd === 'hash') {
     const algo = (positionals[1] ?? 'sha256') as HashAlgorithm;
+    const validAlgos = new Set(['md5', 'sha1', 'sha256', 'sha384', 'sha512']);
+    if (!validAlgos.has(algo)) {
+      throw new Error(`Unsupported hash algorithm: ${algo}`);
+    }
     const input = positionals[2] ?? (await readStdinIfPiped());
     const secret = flags.secret ? String(flags.secret) : undefined;
     const res = secret ? hmacText(input, secret, algo) : hashText(input, algo);

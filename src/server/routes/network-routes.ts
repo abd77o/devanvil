@@ -18,7 +18,8 @@ import {
   type RouteContext,
 } from '../http-utils.js';
 import { executeLoadTest } from '../load-tester.js';
-import type { MockRouteInput } from '../mock-store.js';
+import { MAX_MOCK_BODY_BYTES, type MockRouteInput } from '../mock-store.js';
+import { truncateAndRedactBody } from '../recorder-store.js';
 import { executeWebSocketProbe, GRAPHQL_INTROSPECTION_QUERY } from '../ws-probe.js';
 
 export async function handleNetworkRoutes(
@@ -92,12 +93,13 @@ export async function handleNetworkRoutes(
     if (body.recordAsMock === true) {
       const parsedFinal = new URL(result.finalUrl);
       const mockPath = parsedFinal.pathname || '/';
+      const safeMockBody = truncateAndRedactBody(result.body, MAX_MOCK_BODY_BYTES);
       mockStore.create({
         method: reqMethod,
         path: mockPath,
         status: result.status,
         headers: { 'Content-Type': result.contentType || 'application/json; charset=utf-8' },
-        body: result.body,
+        body: safeMockBody,
       });
       workspaceStore.syncMocksAndPersist(mockStore.list());
       recordedMockPath = `/mock${mockPath}`;
@@ -378,9 +380,20 @@ export async function handleNetworkRoutes(
       sendJson(res, 400, { error: 'Expected "routes" array in import payload' }, denyIframe);
       return true;
     }
+    const requestedCount = body.routes.length;
     const imported = mockStore.importRoutes(body.routes as MockRouteInput[], Boolean(body.replace));
+    const skippedCount = Math.max(0, requestedCount - imported.length);
     workspaceStore.syncMocksAndPersist(mockStore.list());
-    sendJson(res, 201, { importedCount: imported.length, routes: mockStore.list() }, denyIframe);
+    sendJson(
+      res,
+      201,
+      {
+        importedCount: imported.length,
+        ...(skippedCount > 0 ? { skippedCount, truncated: true } : {}),
+        routes: mockStore.list(),
+      },
+      denyIframe,
+    );
     return true;
   }
   if (method === 'POST' && pathname === '/api/mocks') {
@@ -452,8 +465,20 @@ export async function handleNetworkRoutes(
     const parsed = parseOpenApiSpec(asString(body.spec));
     const routes = openApiToMockRoutes(parsed);
     const mounted = mockStore.importRoutes(routes, Boolean(body.replace));
+    const skippedCount = Math.max(0, routes.length - mounted.length);
     workspaceStore.syncMocksAndPersist(mockStore.list());
-    sendJson(res, 201, { spec: parsed, mountedCount: mounted.length, routes: mockStore.list() }, denyIframe);
+    sendJson(
+      res,
+      201,
+      {
+        spec: parsed,
+        mountedCount: mounted.length,
+        skippedCount,
+        ...(skippedCount > 0 ? { truncated: true } : {}),
+        routes: mockStore.list(),
+      },
+      denyIframe,
+    );
     return true;
   }
 

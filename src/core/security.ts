@@ -254,10 +254,13 @@ export interface ValidatedProxyTarget {
   url: URL;
   resolvedAddress: string;
   family: 4 | 6;
+  resolvedAddresses: Array<{ address: string; family: 4 | 6 }>;
 }
 
 /**
  * Validates an outbound proxy URL against SSRF, protocol smuggling, and DNS rebinding.
+ * Returns all validated DNS records so callers can perform Happy Eyeballs / dual-stack fallback
+ * without ever re-querying untrusted DNS.
  */
 export async function validateProxyTargetUrl(
   rawUrl: string,
@@ -300,7 +303,12 @@ export async function validateProxyTargetUrl(
     if (!allowPrivate && isPrivateIp(hostname)) {
       throw new Error(`SSRF Guard: blocked private/loopback IP "${hostname}" (start server with --allow-private-proxy to allow)`);
     }
-    return { url, resolvedAddress: hostname, family: ipVer };
+    return {
+      url,
+      resolvedAddress: hostname,
+      family: ipVer,
+      resolvedAddresses: [{ address: hostname, family: ipVer }],
+    };
   }
 
   let records: Array<{ address: string; family: number }>;
@@ -324,11 +332,24 @@ export async function validateProxyTargetUrl(
     }
   }
 
-  const first = records[0]!;
+  // Deduplicate while preserving order so dual-stack callers can try all validated addresses
+  const seen = new Set<string>();
+  const resolvedAddresses: Array<{ address: string; family: 4 | 6 }> = [];
+  for (const rec of records) {
+    if (seen.has(rec.address)) continue;
+    seen.add(rec.address);
+    resolvedAddresses.push({
+      address: rec.address,
+      family: rec.family === 6 ? 6 : 4,
+    });
+  }
+
+  const first = resolvedAddresses[0]!;
   return {
     url,
     resolvedAddress: first.address,
-    family: first.family === 6 ? 6 : 4,
+    family: first.family,
+    resolvedAddresses,
   };
 }
 

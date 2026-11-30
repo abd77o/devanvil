@@ -65,6 +65,9 @@ jobs:
       - name: Strict TypeScript typecheck
         run: npm run typecheck
 
+      - name: Verify synchronized version references
+        run: node scripts/sync-version.mjs --check
+
       - name: Build production bundle
         run: npm run build
 
@@ -75,9 +78,11 @@ jobs:
         if: matrix.primary == true
         run: npm run test:coverage
 
-      - name: Dogfood DevAnvil Repo Secret Scanner (SARIF 2.1.0)
+      - name: Dogfood DevAnvil Repo Secret Scanner (SARIF 2.1.0 + fail-closed gate)
         if: matrix.primary == true
-        run: node dist/cli.js scan . --sarif > devanvil-secrets.sarif
+        run: |
+          node dist/cli.js scan . --fail-on-findings
+          node dist/cli.js scan . --sarif > devanvil-secrets.sarif
 
       - name: Upload SARIF report to GitHub Code Scanning
         if: matrix.primary == true && github.event_name != 'pull_request'

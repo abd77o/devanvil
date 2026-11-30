@@ -52,6 +52,8 @@ export interface DevAnvilWorkspaceData {
 const MAX_COLLECTIONS = 50;
 const MAX_REQUESTS_PER_COLLECTION = 200;
 const MAX_ENVIRONMENTS = 20;
+const VALID_REQUEST_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
+const VALID_ASSERTION_TYPES = new Set(['status', 'maxLatencyMs', 'headerContains', 'bodyContains', 'jsonPathEquals']);
 
 function sanitizeVarMap(raw: unknown): Record<string, string> {
   const out: Record<string, string> = Object.create(null);
@@ -62,6 +64,64 @@ function sanitizeVarMap(raw: unknown): Record<string, string> {
     out[cleanKey] = typeof v === 'string' ? v : String(v ?? '');
   }
   return out;
+}
+
+export function sanitizeSavedRequest(raw: unknown, idx = 0): SavedApiRequest {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`Invalid request at index ${idx}: expected an object`);
+  }
+  const r = raw as Record<string, unknown>;
+  const url = typeof r.url === 'string' ? r.url.trim() : '';
+  if (!url) {
+    throw new Error(`Invalid request at index ${idx}: "url" must be a non-empty string`);
+  }
+  const rawMethod = typeof r.method === 'string' && r.method.trim() ? r.method.trim().toUpperCase() : 'GET';
+  if (!VALID_REQUEST_METHODS.has(rawMethod)) {
+    throw new Error(`Invalid request at index ${idx}: unsupported HTTP method "${rawMethod}"`);
+  }
+  const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : `req_${crypto.randomBytes(4).toString('hex')}`;
+  const name = typeof r.name === 'string' && r.name.trim() ? r.name.trim() : `${rawMethod} ${url}`;
+  const assertions = Array.isArray(r.assertions)
+    ? r.assertions
+        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a)))
+        .filter((a) => typeof a.type === 'string' && VALID_ASSERTION_TYPES.has(a.type))
+        .map((a) => ({
+          type: a.type as NonNullable<SavedApiRequest['assertions']>[number]['type'],
+          ...(a.target !== undefined ? { target: String(a.target) } : {}),
+          ...(a.expected !== undefined ? { expected: a.expected as string | number | boolean } : {}),
+        }))
+    : undefined;
+  const extract = Array.isArray(r.extract)
+    ? r.extract
+        .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object' && !Array.isArray(e)))
+        .filter(
+          (e) =>
+            typeof e.variable === 'string' &&
+            e.variable.trim().length > 0 &&
+            !isDangerousKey(e.variable.trim()) &&
+            (e.source === 'jsonPath' || e.source === 'header') &&
+            typeof e.expression === 'string' &&
+            e.expression.trim().length > 0,
+        )
+        .map((e) => ({
+          variable: (e.variable as string).trim(),
+          source: e.source as 'jsonPath' | 'header',
+          expression: (e.expression as string).trim(),
+        }))
+    : undefined;
+
+  return {
+    id,
+    name,
+    ...(typeof r.folder === 'string' && r.folder.trim() ? { folder: r.folder.trim() } : {}),
+    method: rawMethod,
+    url,
+    headers: sanitizeVarMap(r.headers),
+    ...(typeof r.body === 'string' ? { body: r.body } : {}),
+    ...(typeof r.notes === 'string' ? { notes: r.notes } : {}),
+    ...(assertions && assertions.length > 0 ? { assertions } : {}),
+    ...(extract && extract.length > 0 ? { extract } : {}),
+  };
 }
 
 const KNOWN_WORKSPACE_KEYS = new Set([
@@ -352,11 +412,15 @@ export class WorkspaceStore {
     if (this.data.collections.length >= MAX_COLLECTIONS) {
       throw new Error(`Maximum of ${MAX_COLLECTIONS} collections reached`);
     }
+    if (!Array.isArray(requests)) {
+      throw new Error('Collection "requests" must be an array');
+    }
     const cleanName = name.trim() || 'Untitled Collection';
+    const sanitized = requests.slice(0, MAX_REQUESTS_PER_COLLECTION).map((r, i) => sanitizeSavedRequest(r, i));
     const created: WorkspaceCollection = {
       id: `col_${crypto.randomBytes(4).toString('hex')}`,
       name: cleanName,
-      requests: requests.slice(0, MAX_REQUESTS_PER_COLLECTION),
+      requests: sanitized,
       createdAt: new Date().toISOString(),
     };
     this.data.collections.unshift(created);
@@ -374,18 +438,7 @@ export class WorkspaceStore {
     if (col.requests.length >= MAX_REQUESTS_PER_COLLECTION) {
       throw new Error(`Maximum of ${MAX_REQUESTS_PER_COLLECTION} requests per collection reached`);
     }
-    const saved: SavedApiRequest = {
-      id: request.id || `req_${crypto.randomBytes(4).toString('hex')}`,
-      name: request.name.trim() || `${request.method} ${request.url}`,
-      folder: request.folder,
-      method: request.method.toUpperCase(),
-      url: request.url,
-      headers: sanitizeVarMap(request.headers),
-      body: request.body,
-      notes: request.notes,
-      ...(Array.isArray(request.assertions) && request.assertions.length ? { assertions: request.assertions } : {}),
-      ...(Array.isArray(request.extract) && request.extract.length ? { extract: request.extract } : {}),
-    };
+    const saved = sanitizeSavedRequest(request, 0);
     col.requests.unshift(saved);
     this.touchAndPersist();
     return saved;
@@ -467,7 +520,7 @@ export class WorkspaceStore {
             name: typeof c.name === 'string' && c.name ? c.name : `Collection ${i + 1}`,
             createdAt: typeof c.createdAt === 'string' ? c.createdAt : new Date().toISOString(),
             requests: Array.isArray(c.requests)
-              ? (c.requests as SavedApiRequest[]).slice(0, MAX_REQUESTS_PER_COLLECTION)
+              ? c.requests.slice(0, MAX_REQUESTS_PER_COLLECTION).map((r, ri) => sanitizeSavedRequest(r, ri))
               : [],
           }))
       : this.data.collections;

@@ -14,17 +14,46 @@ import {
   safeJsonParse,
 } from '../core/security.js';
 import { applySecurityHeaders, readBody, sendJson, type RouteContext } from './http-utils.js';
-import { handleMcpMessage, MCP_PROTOCOL_VERSION, MCP_TOOLS, type JsonRpcRequest } from './mcp.js';
+import {
+  handleMcpMessage,
+  MCP_PROTOCOL_VERSION,
+  MCP_TOOLS,
+  type JsonRpcRequest,
+  type McpExecutionContext,
+} from './mcp.js';
 import { MockStore } from './mock-store.js';
 import { PluginLoader } from './plugin-loader.js';
 import { RecorderStore } from './recorder-store.js';
 import { handleNetworkRoutes } from './routes/network-routes.js';
 import { handleToolRoutes } from './routes/tools-routes.js';
 import { handleWorkspaceAndPluginRoutes } from './routes/workspace-routes.js';
-import { WebhookStore } from './webhook-store.js';
+import { MAX_WEBHOOK_BODY_BYTES, WebhookStore } from './webhook-store.js';
 import { WorkspaceStore } from './workspace-store.js';
+import { DEVANVIL_VERSION } from '../core/version.js';
 
-export const DEVANVIL_VERSION = '2.1.2';
+export { DEVANVIL_VERSION };
+
+const INTERNAL_FS_ERROR_CODES = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOSPC', 'EMFILE', 'ENFILE', 'EIO', 'EISDIR']);
+
+function classifyHttpError(err: Error & { statusCode?: number; code?: string }): { status: number; message: string; isInternal: boolean } {
+  if (err.statusCode && err.statusCode >= 400 && err.statusCode < 600) {
+    return { status: err.statusCode, message: err.message || 'Request failed', isInternal: err.statusCode >= 500 };
+  }
+  if (err.code && INTERNAL_FS_ERROR_CODES.has(err.code)) {
+    return {
+      status: 500,
+      message: `Internal storage error (${err.code}). Check filesystem permissions or container volume mounts.`,
+      isInternal: true,
+    };
+  }
+  if (err.code === 'ENOENT' && /open|stat|scandir|rename|mkdir/i.test(err.message)) {
+    return { status: 500, message: 'Internal storage error (ENOENT)', isInternal: true };
+  }
+  if (err instanceof TypeError || err instanceof ReferenceError) {
+    return { status: 500, message: 'Internal server error', isInternal: true };
+  }
+  return { status: 400, message: err.message || 'Bad Request', isInternal: false };
+}
 
 export interface DevAnvilServerOptions {
   host?: string;
@@ -35,6 +64,7 @@ export interface DevAnvilServerOptions {
   allowedHosts?: string[];
   authToken?: string;
   denyIframe?: boolean;
+  verbose?: boolean;
   uiDir?: string;
   workspaceFile?: string;
   pluginsDir?: string;
@@ -138,10 +168,16 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
   const allowedHosts = options.allowedHosts?.map((h) => h.trim()).filter(Boolean) ?? [];
   const authToken = options.authToken?.trim() || undefined;
   const denyIframe = Boolean(options.denyIframe);
+  const verbose = Boolean(options.verbose);
   const uiRoot = resolveUiDir(options.uiDir);
   const realUiRoot = existsSync(uiRoot) ? realpathSync(uiRoot) : uiRoot;
   const sea = getSeaModule();
   const startedAt = Date.now();
+  const mcpHttpContext: McpExecutionContext = {
+    transport: 'http',
+    workspaceRoot: options.workspaceFile ? dirname(resolve(options.workspaceFile)) : process.cwd(),
+    allowFilesystemTools: isLoopbackBindHost(bindHost) || Boolean(authToken),
+  };
 
   const workspaceStore = new WorkspaceStore(options.workspaceFile);
   const savedMocks = workspaceStore.getSnapshot().mockRoutes;
@@ -170,10 +206,22 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
   };
 
   const server = http.createServer((req, res) => {
-    void handleRequest(req, res).catch((err: Error & { statusCode?: number }) => {
+    const reqStart = verbose ? performance.now() : 0;
+    if (verbose) {
+      res.once('finish', () => {
+        const ms = Math.round((performance.now() - reqStart) * 10) / 10;
+        console.error(`[devanvil] ${req.method ?? 'GET'} ${req.url ?? '/'} -> ${res.statusCode} (${ms}ms)`);
+      });
+    }
+    void handleRequest(req, res).catch((err: Error & { statusCode?: number; code?: string }) => {
+      const classified = classifyHttpError(err);
+      if (verbose || classified.isInternal) {
+        console.error(
+          `[devanvil:error] ${req.method ?? 'GET'} ${req.url ?? '/'} (${classified.status}): ${err?.message || String(err)}`,
+        );
+      }
       if (!res.headersSent) {
-        const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 400;
-        sendJson(res, status, { error: err.message || 'Internal server error' }, denyIframe);
+        sendJson(res, classified.status, { error: classified.message }, denyIframe);
       } else if (!res.writableEnded) {
         res.end();
       }
@@ -202,6 +250,15 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
 
     // 1. Live Mock API Server: /mock/*
     if (pathname === '/mock' || pathname.startsWith('/mock/')) {
+      if (!isHostAllowed(req.headers.host, bindHost, allowedHosts)) {
+        sendJson(
+          res,
+          403,
+          { error: 'Forbidden: disallowed Host header on /mock/* (DNS rebinding guard; use --allow-host for custom domains)' },
+          denyIframe,
+        );
+        return;
+      }
       const relativePath = pathname.slice(5) || '/';
       const query: Record<string, string> = {};
       urlObj.searchParams.forEach((v, k) => {
@@ -239,12 +296,25 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
 
     // 2. Live Webhook Catcher: /hook/:channel(/*)?
     if (pathname.startsWith('/hook/')) {
+      if (!isHostAllowed(req.headers.host, bindHost, allowedHosts)) {
+        sendJson(
+          res,
+          403,
+          { error: 'Forbidden: disallowed Host header on /hook/* (DNS rebinding guard; pass --allow-host for tunnel domains)' },
+          denyIframe,
+        );
+        return;
+      }
+      if (!isOriginAllowed(req.headers.origin, req.headers.host)) {
+        sendJson(res, 403, { error: 'Forbidden: cross-origin browser request blocked on /hook/*' }, denyIframe);
+        return;
+      }
       const rest = pathname.slice(6);
       const slashIdx = rest.indexOf('/');
       const rawChannel = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
       const channel = assertSafeChannelName(rawChannel);
       const subPath = slashIdx === -1 ? '/' : rest.slice(slashIdx);
-      const rawBody = await readBody(req, 512 * 1024);
+      const rawBody = await readBody(req, MAX_WEBHOOK_BODY_BYTES);
 
       const query: Record<string, string> = {};
       urlObj.searchParams.forEach((v, k) => {
@@ -327,7 +397,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
           const responses = parsed
             .map((item) =>
               item && typeof item === 'object' && !Array.isArray(item)
-                ? handleMcpMessage(item as JsonRpcRequest)
+                ? handleMcpMessage(item as JsonRpcRequest, mcpHttpContext)
                 : { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } },
             )
             .filter((r) => r !== null);
@@ -344,7 +414,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
           sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }, denyIframe);
           return;
         }
-        const response = handleMcpMessage(parsed as JsonRpcRequest);
+        const response = handleMcpMessage(parsed as JsonRpcRequest, mcpHttpContext);
         if (!response) {
           applySecurityHeaders(res, denyIframe);
           res.writeHead(202);
@@ -414,6 +484,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
             mockRoutesCount: mockStore.list().length,
             totalMockHits: mockStore.totalHits(),
             webhookChannelsCount: webhookStore.listChannels().length,
+            webhookBytesStored: webhookStore.totalBytesStored(),
             activeSseClients: webhookStore.totalListeners(),
             workspacePersistent: workspaceStore.isPersistent(),
             collectionsCount: workspaceStore.getSnapshot().collections.length,
@@ -571,7 +642,32 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       }),
     stop: () =>
       new Promise((resolveStop, rejectStop) => {
-        server.close((err) => (err ? rejectStop(err) : resolveStop()));
+        // Close all active SSE webhook streams first so server.close() never hangs on SIGINT/SIGTERM
+        webhookStore.closeAllStreams();
+        if (!server.listening) {
+          resolveStop();
+          return;
+        }
+        let settled = false;
+        const done = (err?: Error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(forceCloseTimer);
+          if (err) rejectStop(err);
+          else resolveStop();
+        };
+        const forceCloseTimer = setTimeout(() => {
+          if (typeof server.closeAllConnections === 'function') {
+            server.closeAllConnections();
+          }
+          done();
+        }, 1000);
+        forceCloseTimer.unref();
+
+        server.close((err) => done(err ?? undefined));
+        if (typeof server.closeIdleConnections === 'function') {
+          server.closeIdleConnections();
+        }
       }),
   };
 }

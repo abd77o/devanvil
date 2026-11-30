@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 import {
   analyzeLogs,
+  DEVANVIL_VERSION,
   analyzeSqlExplain,
   createDevAnvilServer,
   handleMcpMessage,
@@ -272,7 +273,7 @@ describe('DevAnvil v2.0: Load Benchmarker, SQL Explain, Log Analyzer, Hardened W
 
     try {
       const health = await apiJson(appInfo.url, '/api/health');
-      assert.equal(health.json.version, '2.1.2');
+      assert.equal(health.json.version, DEVANVIL_VERSION);
       assert.equal((await fetch(`${appInfo.url}/tools-v20.js`)).status, 200);
 
       // 1. Load test allowed locally + SSRF blocked when allowPrivateProxy=false

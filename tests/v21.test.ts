@@ -9,6 +9,7 @@ import {
   analyzeOAuthCallback,
   checkOpenApiContractDrift,
   createDevAnvilServer,
+  DEVANVIL_VERSION,
   decodeProtobufWire,
   generatePkceBundle,
   handleMcpMessage,
@@ -182,7 +183,7 @@ describe('DevAnvil v2.1: OpenAPI Contract Drift, Traffic Recorder, OAuth2 PKCE, 
 
     try {
       const health = await apiJson(appInfo.url, '/api/health');
-      assert.equal(health.json.version, '2.1.2');
+      assert.equal(health.json.version, DEVANVIL_VERSION);
       assert.equal((await fetch(`${appInfo.url}/tools-v21.js`)).status, 200);
 
       // Proxy a request with sensitive Authorization header -> automatically recorded with redacted header!
