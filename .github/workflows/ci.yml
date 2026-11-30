@@ -81,11 +81,12 @@ jobs:
       - name: Dogfood DevAnvil Repo Secret Scanner (SARIF 2.1.0 + fail-closed gate)
         if: matrix.primary == true
         run: |
+          # Always emit SARIF first so Code Scanning receives findings even when the fail-closed gate rejects the build
+          node dist/cli.js scan . --sarif --no-fail > devanvil-secrets.sarif
           node dist/cli.js scan . --fail-on-findings --fail-on-incomplete
-          node dist/cli.js scan . --sarif > devanvil-secrets.sarif
 
       - name: Upload SARIF report to GitHub Code Scanning
-        if: matrix.primary == true && github.event_name != 'pull_request'
+        if: always() && matrix.primary == true && github.event_name != 'pull_request'
         continue-on-error: true
         uses: github/codeql-action/upload-sarif@v4
         with:

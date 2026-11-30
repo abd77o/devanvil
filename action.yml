@@ -13,7 +13,7 @@ inputs:
   version:
     description: 'DevAnvil npm version to execute (pinned to matching release by default)'
     required: false
-    default: '2.1.4'
+    default: '2.1.5'
   target:
     description: 'Directory to scan, .env file path, devanvil.json workspace, or URL (for load)'
     required: false
@@ -92,29 +92,31 @@ runs:
           ')
         }
 
+        parse_extra_args
+
         case "$DA_MODE" in
           scan)
             if [ -n "$DA_SARIF_OUT" ]; then
-              "${CLI[@]}" scan "$DA_TARGET" --sarif > "$DA_SARIF_OUT"
+              # Always write SARIF output first, then enforce the fail-closed scan gate with any extra-args
+              "${CLI[@]}" scan "$DA_TARGET" --sarif --no-fail ${EXTRA[@]+"${EXTRA[@]}"} > "$DA_SARIF_OUT"
+              "${CLI[@]}" scan "$DA_TARGET" ${EXTRA[@]+"${EXTRA[@]}"} > /dev/null
             else
-              "${CLI[@]}" scan "$DA_TARGET"
+              "${CLI[@]}" scan "$DA_TARGET" ${EXTRA[@]+"${EXTRA[@]}"}
             fi
             ;;
           env)
-            "${CLI[@]}" env "$DA_TARGET" --example "$DA_ENV_EXAMPLE"
+            "${CLI[@]}" env "$DA_TARGET" --example "$DA_ENV_EXAMPLE" ${EXTRA[@]+"${EXTRA[@]}"}
             ;;
           run)
             ARGS=(run "$DA_TARGET")
             [ -n "$DA_ENVIRONMENT" ] && ARGS+=(--env "$DA_ENVIRONMENT")
             [ -n "$DA_JUNIT_OUT" ] && ARGS+=(--junit "$DA_JUNIT_OUT")
-            "${CLI[@]}" "${ARGS[@]}"
+            "${CLI[@]}" "${ARGS[@]}" ${EXTRA[@]+"${EXTRA[@]}"}
             ;;
           drift)
-            parse_extra_args
             "${CLI[@]}" drift ${EXTRA[@]+"${EXTRA[@]}"}
             ;;
           load)
-            parse_extra_args
             "${CLI[@]}" load "$DA_TARGET" ${EXTRA[@]+"${EXTRA[@]}"}
             ;;
           *)

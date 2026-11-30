@@ -354,7 +354,7 @@ async function main(): Promise<void> {
       const id = positionals[2];
       if (!id) throw new Error('Usage: devanvil plugins run <plugin-id> [input-or-file]');
       const input = await readTextOrFile(positionals[3]);
-      console.log(JSON.stringify(loader.runPlugin(id, input), null, 2));
+      console.log(JSON.stringify(await loader.runPluginAsync(id, input), null, 2));
       return;
     }
     throw new Error('Usage: devanvil plugins <list|scaffold|run> ...');
@@ -383,13 +383,40 @@ async function main(): Promise<void> {
     const parsed = parseOpenApiSpec(raw);
     if (flags.serve) {
       const port = parseStrictIntFlag(flags.port ?? flags.p, 'port', { defaultValue: 4321, min: 0, max: 65535 });
-      const host = String(flags.host ?? flags.H ?? '127.0.0.1');
-      const app = createDevAnvilServer({ host, port });
+      const host = String(flags.host ?? flags.H ?? process.env.HOST ?? '127.0.0.1');
+      const rawAuthToken =
+        typeof flags['auth-token'] === 'string'
+          ? flags['auth-token']
+          : process.env.DEVANVIL_AUTH_TOKEN || '';
+      const authToken =
+        rawAuthToken.trim().toLowerCase() === 'auto'
+          ? randomBytes(24).toString('base64url')
+          : rawAuthToken.trim() || undefined;
+      const rawAllowHosts =
+        typeof flags['allow-host'] === 'string'
+          ? flags['allow-host']
+          : process.env.DEVANVIL_ALLOW_HOSTS || '';
+      const allowedHosts = rawAllowHosts
+        ? rawAllowHosts.split(',').map((h) => h.trim()).filter(Boolean)
+        : [];
+      const denyIframe = Boolean(flags['deny-iframe']);
+      const verbose = Boolean(flags.verbose || process.env.DEVANVIL_VERBOSE === '1');
+      const app = createDevAnvilServer({ host, port, authToken, allowedHosts, denyIframe, verbose });
       const routes = openApiToMockRoutes(parsed);
       app.mockStore.importRoutes(routes, true);
       const info = await app.start();
       console.log(`${c.bold(c.amber('DevAnvil OpenAPI Mock Server'))} — ${parsed.title} v${parsed.version}`);
       console.log(`Mounted ${c.green(String(routes.length))} live endpoint(s) at ${c.cyan(`${info.url}/mock`)}:`);
+      if (authToken) {
+        console.log(`  ${c.bold('Auth Token:')}    ${c.green('ENABLED')} (Bearer / X-DevAnvil-Token)`);
+        if (rawAuthToken.trim().toLowerCase() === 'auto') {
+          console.log(`  ${c.bold('Generated Key:')} ${c.amber(authToken)}`);
+        }
+      } else if (!isLoopbackBindHost(host)) {
+        console.log(
+          `  ${c.bold(c.amber('WARNING:'))}       Bound to non-loopback host (${host}) WITHOUT --auth-token.`,
+        );
+      }
       for (const ep of parsed.endpoints) {
         console.log(`  ${c.cyan(ep.method.padEnd(7))} ${info.url}/mock${ep.mockPath}  (${ep.responseStatus})`);
       }

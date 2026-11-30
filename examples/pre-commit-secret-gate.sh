@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Drop-in Git pre-commit secret leak gate powered by DevAnvil v1.3 (0 runtime deps)
+# Drop-in Git pre-commit secret leak gate powered by DevAnvil (0 runtime deps)
 # Install: cp examples/pre-commit-secret-gate.sh .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
 set -euo pipefail
 

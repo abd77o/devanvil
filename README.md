@@ -78,7 +78,7 @@ devanvil serve
 
 ### Option 4: 1-Line Standalone Binary (SHA-256 Verified) or Docker (`read_only` + `cap_drop: ALL`)
 ```bash
-curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/v2.1.4/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/v2.1.5/install.sh | bash
 # or Docker (with optional read-write volume for --workspace / plugins):
 git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d
 ```

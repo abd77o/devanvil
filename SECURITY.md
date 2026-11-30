@@ -6,8 +6,8 @@ DevAnvil is designed from day one for developers handling sensitive payloads (JW
 
 | Version   | Supported |
 | --------- | --------- |
-| `>= 2.1.4` | Yes (current hardened release) |
-| `<= 2.1.3` | Deprecated — please upgrade to `v2.1.4+` for custom redirect credential stripping, `--fail-on-incomplete` secret gates & strict CLI numeric validation |
+| `>= 2.1.5` | Yes (current hardened release) |
+| `<= 2.1.4` | Deprecated — please upgrade to `v2.1.5+` for request-update sanitization, hardened `openapi --serve`, worker-isolated CLI plugin execution & SSE/YAML/Runner fixes |
 
 ## Authentication & Exposure Model
 

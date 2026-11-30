@@ -1,5 +1,5 @@
 /**
- * Programmatic ESM SDK quickstart for DevAnvil v2.0 (0 runtime dependencies).
+ * Programmatic ESM SDK quickstart for DevAnvil (0 runtime dependencies, 16 MCP tools).
  * Run after `npm run build`:
  *   node examples/sdk-quickstart.mjs
  */

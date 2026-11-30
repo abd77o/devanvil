@@ -458,18 +458,35 @@ export class WorkspaceStore {
     const existing = col.requests.find((r) => r.id === requestId);
     if (!existing) throw new Error(`Request "${requestId}" not found in collection "${collectionId}"`);
 
-    if (typeof patch.name === 'string' && patch.name.trim()) existing.name = patch.name.trim();
-    if (typeof patch.method === 'string' && patch.method.trim()) existing.method = patch.method.trim().toUpperCase();
-    if (typeof patch.url === 'string' && patch.url.trim()) existing.url = patch.url.trim();
-    if (patch.headers && typeof patch.headers === 'object') existing.headers = sanitizeVarMap(patch.headers);
-    if (typeof patch.body === 'string') existing.body = patch.body;
-    if (typeof patch.notes === 'string') existing.notes = patch.notes;
-    if (Array.isArray(patch.assertions)) {
-      existing.assertions = patch.assertions.length ? patch.assertions : undefined;
+    const merged: Record<string, unknown> = {
+      id: existing.id,
+      name: typeof patch.name === 'string' && patch.name.trim() ? patch.name.trim() : existing.name,
+      method: typeof patch.method === 'string' && patch.method.trim() ? patch.method.trim().toUpperCase() : existing.method,
+      url: typeof patch.url === 'string' && patch.url.trim() ? patch.url.trim() : existing.url,
+      headers: patch.headers && typeof patch.headers === 'object' ? patch.headers : existing.headers,
+      body: typeof patch.body === 'string' ? patch.body : existing.body,
+      notes: typeof patch.notes === 'string' ? patch.notes : existing.notes,
+      assertions: Array.isArray(patch.assertions) ? patch.assertions : existing.assertions,
+      extract: Array.isArray(patch.extract) ? patch.extract : existing.extract,
+    };
+    const sanitized = sanitizeSavedRequest(merged, 0);
+    // Reject invalid HTTP methods explicitly rather than silently mutating to GET on update
+    if (typeof patch.method === 'string' && patch.method.trim()) {
+      const requestedMethod = patch.method.trim().toUpperCase();
+      if (sanitized.method !== requestedMethod) {
+        throw new Error(`Invalid HTTP method "${patch.method}" in request update`);
+      }
     }
-    if (Array.isArray(patch.extract)) {
-      existing.extract = patch.extract.length ? patch.extract : undefined;
-    }
+    Object.assign(existing, {
+      name: sanitized.name,
+      method: sanitized.method,
+      url: sanitized.url,
+      headers: sanitized.headers,
+      body: sanitized.body,
+      notes: sanitized.notes,
+      assertions: sanitized.assertions,
+      extract: sanitized.extract,
+    });
     this.touchAndPersist();
     return existing;
   }
@@ -549,7 +566,7 @@ export class WorkspaceStore {
           : new Date().toISOString(),
     };
     if (persist) {
-      this.persistToDisk();
+      this.touchAndPersist();
     }
     return this.data;
   }

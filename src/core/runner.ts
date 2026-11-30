@@ -110,10 +110,24 @@ function evaluateAssertion(
       try {
         const parsed = safeJsonParse<unknown>(response.body);
         const matches = queryJsonPath(parsed, expr);
+        if (matches.length === 0) {
+          return {
+            type: 'jsonPathEquals',
+            target: expr,
+            expected: assertion.expected,
+            actual: undefined,
+            passed: false,
+            message: `JSONPath ${expr} matched no values (expected ${JSON.stringify(assertion.expected)})`,
+          };
+        }
         const actual = matches.length === 1 ? matches[0] : matches;
         const passed =
           actual === assertion.expected ||
-          String(actual) === String(assertion.expected);
+          (typeof actual === 'object' &&
+            actual !== null &&
+            typeof assertion.expected === 'object' &&
+            assertion.expected !== null &&
+            JSON.stringify(actual) === JSON.stringify(assertion.expected));
         return {
           type: 'jsonPathEquals',
           target: expr,
@@ -241,7 +255,7 @@ export async function runCollection(
       const assertionsToRun: RequestAssertion[] =
         req.assertions && req.assertions.length > 0
           ? req.assertions
-          : [{ type: 'status', expected: resp.status < 400 ? resp.status : 200 }];
+          : [{ type: 'status', expected: resp.status >= 200 && resp.status < 300 ? resp.status : 200 }];
 
       const assertionResults = assertionsToRun.map((a) =>
         evaluateAssertion(a, {

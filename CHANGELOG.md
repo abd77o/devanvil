@@ -2,6 +2,18 @@
 
 All notable changes to **DevAnvil** are documented in this file.
 
+## [2.1.5] - 2026-11-28
+
+### Security & Storage Integrity Fixes
+- **Request Update Sanitization & Serialized Import Persistence** (`src/server/workspace-store.ts`): Routed `updateRequestInCollection()` (`PUT/PATCH /api/workspace/collections/:id/requests/:reqId`) through `sanitizeSavedRequest()` with strict HTTP method validation and prototype-key stripping on `extract`/`assertions`, and unified `importWorkspaceJson()` through the serialized persistence queue so concurrent HTTP writes cannot race against synchronous disk writes.
+- **Hardened `openapi --serve` & Plugin Management** (`src/cli.ts`, `src/server/plugin-loader.ts`): Wired `--auth-token`, `--allow-host`, `--deny-iframe`, `--verbose`, and non-loopback warnings into `devanvil openapi --serve`; switched `devanvil plugins run` to the isolated `worker_threads+vm` runner (`runPluginAsync`); prevented `scaffoldPlugin()` from silently overwriting existing plugins unless explicitly opted in; and added `lstatSync`/`realpathSync` containment checks to `deletePlugin()`.
+
+### Core Engine, Protocol & UI Fixes
+- **YAML Block Scalars (`|` / `>`) Fidelity** (`src/core/converters/yaml.ts`): Scanned raw lines inside block scalars so `#` characters, relative indentation, and blank lines are preserved accurately in multiline descriptions and embedded OpenAPI examples.
+- **HTTP Proxy & SSE Streaming Robustness** (`src/server/http-proxy.ts`, `src/server/app.ts`): Preserved multiple `Set-Cookie` headers individually (`setCookies` array + `\n`-joined header value without corrupting comma-delimited `Expires` dates); switched SSE decoding to `StringDecoder('utf8')` for split multi-byte UTF-8 chunks, added redirect following, `http-error` short-circuiting on `>= 400`, and non-SSE `Content-Type` warnings; fixed IPv6 bracket formatting (`http://[::1]:port`) and duplicate query-parameter preservation in `/mock/*` and `/hook/*`.
+- **Collection Runner & LLM Compactor Accuracy** (`src/core/runner.ts`, `src/core/llm-tokens.ts`): Tightened `jsonPathEquals` to fail on 0 matches and avoid loose `String()` coercion (`[]` vs `""`, `"true"` vs `true`), tightened default status pass check to `2xx`, and restricted `compactContextText()` indentation halving to 4-space-only files so 2-space Python/YAML structures are never merged.
+- **Studio UI & CI/Release Pipeline Polish** (`src/ui/tools-security.js`, `src/ui/tools-network.js`, `action.yml`, `.github/workflows/{ci,release}.yml`, `scripts/sync-version.mjs`, `docs/`): Exposed all 9 JWT algorithms (`HS/RS/ES 256/384/512`) with curve-aware EC keygen in JWT Studio; URL-encoded webhook channel names on `Replay -> API Studio`; wired `extra-args` across all 5 `action.yml` modes and ensured SARIF reports emit & upload even on scan failures (`if: always()`); pinned `postject@1.0.0-alpha.6` and tag-vs-`package.json` verification in `release.yml`; extended `sync-version.mjs` to `docs/index.html`, `README*.md`, and `release.yml`; added `tests/v215.test.ts` (**109 / 109 tests passing** across 20 suites).
+
 ## [2.1.4] - 2026-11-30
 
 ### Security & Validation Fixes

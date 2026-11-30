@@ -10,14 +10,14 @@
     group: 'Security & Identity',
     name: 'JWT Studio',
     icon: '🔐',
-    subtitle: 'Inspect, security-audit, sign & verify HS256/384/512 and RS256/ES256 JWTs',
-    keywords: ['jwt', 'token', 'oauth', 'auth', 'hs256', 'rs256', 'es256', 'verify', 'sign'],
+    subtitle: 'Inspect, security-audit, sign & verify HS/RS/ES 256/384/512 JWTs',
+    keywords: ['jwt', 'token', 'oauth', 'auth', 'hs256', 'rs256', 'rs384', 'rs512', 'es256', 'es384', 'es512', 'verify', 'sign'],
     render(root) {
       const tokenInput = h('textarea', { rows: 4, placeholder: 'Paste JWT (header.payload.signature) or generate one below…' });
       const algSel = h(
         'select',
         { style: { width: '120px' } },
-        ['HS256', 'HS384', 'HS512', 'RS256', 'ES256'].map((a) => h('option', { value: a }, a)),
+        ['HS256', 'HS384', 'HS512', 'RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512'].map((a) => h('option', { value: a }, a)),
       );
       const secretInput = h('textarea', {
         rows: 3,
@@ -102,8 +102,11 @@
 
       async function genKeyPair(type) {
         try {
-          const kp = await api('/api/jwt/keypair', { body: { type } });
-          algSel.value = kp.algorithmHint;
+          const curveMap = { ES384: 'secp384r1', ES512: 'secp521r1' };
+          const curve = type === 'ec' ? (curveMap[algSel.value] || 'prime256v1') : undefined;
+          const kp = await api('/api/jwt/keypair', { body: curve ? { type, curve } : { type } });
+          if (type === 'ec') algSel.value = kp.algorithmHint;
+          else if (!algSel.value.startsWith('RS')) algSel.value = kp.algorithmHint;
           secretInput.value = kp.privateKeyPem;
           toast(`Generated ${kp.algorithmHint} keypair! Public key copied to clipboard.`, 'ok');
           await copyText(kp.publicKeyPem, `Generated ${kp.algorithmHint} keypair (Public PEM copied)`);
@@ -145,8 +148,8 @@
               { class: 'row' },
               h('div', {}, h('label', { class: 'field-label' }, 'Algorithm'), algSel),
               h('div', {}, h('label', { class: 'field-label' }, 'Expires In (sec)'), ttlInput),
-              h('button', { type: 'button', class: 'btn btn-ghost btn-sm', style: { marginTop: '18px' }, onClick: () => genKeyPair('ec') }, 'Gen ES256 Keys'),
-              h('button', { type: 'button', class: 'btn btn-ghost btn-sm', style: { marginTop: '18px' }, onClick: () => genKeyPair('rsa') }, 'Gen RS256 Keys'),
+              h('button', { type: 'button', class: 'btn btn-ghost btn-sm', style: { marginTop: '18px' }, onClick: () => genKeyPair('ec') }, 'Gen EC Keys'),
+              h('button', { type: 'button', class: 'btn btn-ghost btn-sm', style: { marginTop: '18px' }, onClick: () => genKeyPair('rsa') }, 'Gen RSA Keys'),
             ),
             h('div', {}, h('label', { class: 'field-label' }, 'Secret / Private or Public PEM Key'), secretInput),
             h('div', {}, h('label', { class: 'field-label' }, 'Payload JSON'), payloadInput),

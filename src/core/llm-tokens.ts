@@ -134,19 +134,28 @@ export function compactContextText(
     }
   }
 
-  const lines = out.split('\n').map((line) => {
-    let cleaned = line.trimEnd();
+  const rawLines = out.split('\n').map((line) => {
+    const cleaned = line.trimEnd();
     if (options.stripLineComments && /^\s*\/\//.test(cleaned)) {
       return '';
     }
-    // Collapse deep indentation (4 spaces -> 1 space per level)
-    const leadingMatch = /^( +)/.exec(cleaned);
-    if (leadingMatch && leadingMatch[1]!.length >= 4) {
-      const levels = Math.floor(leadingMatch[1]!.length / 2);
-      cleaned = ' '.repeat(levels) + cleaned.slice(leadingMatch[1]!.length);
-    }
     return cleaned;
   });
+
+  // Only scale indentation when EVERY indented line is a clean multiple of 4 spaces
+  // so 2-space Python/YAML nesting levels are NEVER merged into the same level!
+  const indentLengths = rawLines
+    .map((l) => (/^( +)\S/.exec(l)?.[1]?.length ?? 0))
+    .filter((n) => n > 0);
+  const canHalve4SpaceIndent = indentLengths.length > 0 && indentLengths.every((n) => n % 4 === 0);
+
+  const lines = canHalve4SpaceIndent
+    ? rawLines.map((line) => {
+        const m = /^( +)/.exec(line);
+        if (!m) return line;
+        return ' '.repeat(m[1]!.length / 2) + line.slice(m[1]!.length);
+      })
+    : rawLines;
 
   // Collapse consecutive empty lines
   const collapsed: string[] = [];

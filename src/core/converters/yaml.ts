@@ -54,17 +54,19 @@ interface YamlLine {
   indent: number;
   text: string;
   raw: string;
+  rawIdx: number;
 }
 
 export function parseYaml(input: string): unknown {
   const rawLines = input.replace(/\r\n/g, '\n').split('\n');
   const lines: YamlLine[] = [];
-  for (const raw of rawLines) {
+  for (let r = 0; r < rawLines.length; r++) {
+    const raw = rawLines[r]!;
     const cleaned = stripHashComment(raw);
     const trimmed = cleaned.trim();
     if (!trimmed || trimmed === '---' || trimmed === '...') continue;
     const indent = cleaned.length - cleaned.trimStart().length;
-    lines.push({ indent, text: trimmed, raw });
+    lines.push({ indent, text: trimmed, raw, rawIdx: r });
   }
   if (lines.length === 0) return {};
 
@@ -126,8 +128,8 @@ export function parseYaml(input: string): unknown {
             const subVal = sub.text.slice(subColon + 1).trim();
             idx++;
             let parsedSubVal: unknown;
-            if (subVal === '|' || subVal === '>') {
-              parsedSubVal = readMultiline(sub.indent, subVal === '>');
+            if (/^[|>][+-]?$/.test(subVal)) {
+              parsedSubVal = readMultiline(sub.indent, subVal.startsWith('>'), sub.rawIdx, subVal);
             } else if (subVal) {
               parsedSubVal = parseYamlScalar(subVal);
             } else if (idx < lines.length && lines[idx]!.indent > sub.indent) {
@@ -146,13 +148,69 @@ export function parseYaml(input: string): unknown {
     return arr;
   }
 
-  function readMultiline(parentIndent: number, folded: boolean): string {
-    const chunks: string[] = [];
-    while (idx < lines.length && lines[idx]!.indent > parentIndent) {
-      chunks.push(lines[idx]!.text);
+  function readMultiline(parentIndent: number, folded: boolean, headerRawIdx: number, chompIndicator = '|'): string {
+    // Scan directly over rawLines so `#` inside block scalars, relative indentation, and blank lines are preserved!
+    const collected: Array<{ blank: boolean; raw: string; indent: number }> = [];
+    let endRawIdx = headerRawIdx;
+
+    for (let r = headerRawIdx + 1; r < rawLines.length; r++) {
+      const rawLine = rawLines[r]!;
+      if (rawLine.trim() === '') {
+        collected.push({ blank: true, raw: '', indent: 0 });
+        endRawIdx = r;
+        continue;
+      }
+      const lineIndent = rawLine.length - rawLine.trimStart().length;
+      if (lineIndent <= parentIndent) {
+        break;
+      }
+      collected.push({ blank: false, raw: rawLine, indent: lineIndent });
+      endRawIdx = r;
+    }
+
+    // Advance pre-parsed lines index past every line consumed by this block scalar
+    while (idx < lines.length && lines[idx]!.rawIdx <= endRawIdx) {
       idx++;
     }
-    return chunks.join(folded ? ' ' : '\n');
+
+    // Determine block content indentation (minimum indent among non-blank lines)
+    let contentIndent = Infinity;
+    for (const item of collected) {
+      if (!item.blank && item.indent < contentIndent) {
+        contentIndent = item.indent;
+      }
+    }
+    if (!Number.isFinite(contentIndent)) return '';
+
+    // Trim trailing blank lines (unless chompIndicator ends with '+')
+    const keepTrailing = chompIndicator.endsWith('+');
+    let end = collected.length;
+    if (!keepTrailing) {
+      while (end > 0 && collected[end - 1]!.blank) end--;
+    }
+
+    const normalized = collected.slice(0, end).map((item) => (item.blank ? '' : item.raw.slice(contentIndent)));
+    if (!folded) {
+      return normalized.join('\n');
+    }
+
+    // Folded scalar (`>`): join adjacent non-empty non-more-indented lines with spaces, preserve blank-line paragraph breaks
+    let out = '';
+    for (let i = 0; i < normalized.length; i++) {
+      const cur = normalized[i]!;
+      if (i === 0) {
+        out = cur;
+      } else if (cur === '') {
+        out += '\n';
+      } else if (normalized[i - 1] === '') {
+        out += `\n${cur}`;
+      } else if (cur.startsWith(' ') || normalized[i - 1]!.startsWith(' ')) {
+        out += `\n${cur}`;
+      } else {
+        out += ` ${cur}`;
+      }
+    }
+    return out;
   }
 
   function parseMapping(mapIndent: number, depth = 0): Record<string, unknown> {
@@ -171,8 +229,8 @@ export function parseYaml(input: string): unknown {
       const valRaw = line.text.slice(colonIdx + 1).trim();
       idx++;
       let parsedVal: unknown;
-      if (valRaw === '|' || valRaw === '>') {
-        parsedVal = readMultiline(mapIndent, valRaw === '>');
+      if (/^[|>][+-]?$/.test(valRaw)) {
+        parsedVal = readMultiline(mapIndent, valRaw.startsWith('>'), line.rawIdx, valRaw);
       } else if (valRaw !== '') {
         parsedVal = parseYamlScalar(valRaw);
       } else if (idx < lines.length && lines[idx]!.indent > mapIndent) {

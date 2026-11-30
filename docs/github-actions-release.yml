@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to build & publish (e.g. v2.1.0)'
+        description: 'Release tag to build & publish (e.g. v2.1.4)'
         required: true
-        default: 'v2.1.0'
+        default: 'v2.1.5'
         type: string
       skip_npm:
         description: 'Skip npm publish step (useful when version is already on npm)'
@@ -61,10 +61,20 @@ jobs:
           npm run typecheck
           npm test
 
-      - name: Verify zero runtime dependencies & clean secret scan
+      - name: Verify zero runtime dependencies, tag/version match & clean secret scan
+        env:
+          RELEASE_VER: ${{ steps.meta.outputs.version }}
         run: |
-          node -e "const p = require('./package.json'); if (Object.keys(p.dependencies || {}).length !== 0) process.exit(1);"
-          node dist/cli.js scan .
+          node -e "
+            const p = require('./package.json');
+            if (Object.keys(p.dependencies || {}).length !== 0) process.exit(1);
+            if (p.version !== process.env.RELEASE_VER) {
+              console.error('Tag/package.json version mismatch:', process.env.RELEASE_VER, '!==', p.version);
+              process.exit(1);
+            }
+          "
+          node scripts/sync-version.mjs --check
+          node dist/cli.js scan . --fail-on-findings --fail-on-incomplete
 
       - name: Publish to npm (OIDC Trusted Publisher or NPM_TOKEN, idempotent)
         if: inputs.skip_npm != true
@@ -195,7 +205,7 @@ jobs:
           if [ "${{ runner.os }}" = "macOS" ]; then
             codesign --remove-signature "$BIN"
           fi
-          npx --yes postject "$BIN" NODE_SEA_BLOB sea-build/devanvil-sea.blob \
+          npx --yes postject@1.0.0-alpha.6 "$BIN" NODE_SEA_BLOB sea-build/devanvil-sea.blob \
             --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 ${{ matrix.postject_extra }} # devanvil-ignore
           if [ "${{ runner.os }}" = "macOS" ]; then
             codesign --sign - "$BIN"

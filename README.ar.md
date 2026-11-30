@@ -43,7 +43,7 @@ brew install abd77o/tap/devanvil && devanvil serve
 ### 3. التثبيت المحلي بسطر واحد (مثبّت على الإصدار مع تحقق SHA-256) أو عبر Docker المُحصّن
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/v2.1.4/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/v2.1.5/install.sh | bash
 # أو Docker (مع ملاحظة ربط Volume قابل للكتابة عند استخدام --workspace مع read_only: true):
 git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d
 ```

@@ -1,5 +1,6 @@
 import * as http from 'node:http';
 import * as https from 'node:https';
+import { StringDecoder } from 'node:string_decoder';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import {
   DEFAULT_MAX_BODY_BYTES,
@@ -30,6 +31,8 @@ export interface ProxyResponseResult {
   finalUrl: string;
   redirects: number;
   headers: Record<string, string>;
+  /** Preserved individual Set-Cookie headers (never comma-joined per RFC 9110). */
+  setCookies?: string[];
   body: string;
   contentType: string;
   sizeBytes: number;
@@ -203,8 +206,9 @@ export async function executeProxyRequest(
       new Promise<{
         status: number;
         statusText: string;
-        headers: Record<string, string>;
-        rawBody: Buffer;
+  headers: Record<string, string>;
+  setCookies?: string[];
+  rawBody: Buffer;
         receivedBytes: number;
         truncated: boolean;
         ttfbMs: number;
@@ -255,15 +259,23 @@ export async function executeProxyRequest(
               if (finished) return;
               finished = true;
               const respHeaders: Record<string, string> = {};
+              let setCookies: string[] | undefined;
               for (const [hk, hv] of Object.entries(res.headers)) {
                 if (hv !== undefined) {
-                  respHeaders[hk] = Array.isArray(hv) ? hv.join(', ') : String(hv);
+                  if (hk.toLowerCase() === 'set-cookie') {
+                    setCookies = Array.isArray(hv) ? hv.map(String) : [String(hv)];
+                    // RFC 9110: never comma-join Set-Cookie headers (Expires dates contain commas)
+                    respHeaders[hk] = setCookies.join('\n');
+                  } else {
+                    respHeaders[hk] = Array.isArray(hv) ? hv.join(', ') : String(hv);
+                  }
                 }
               }
               resolve({
                 status: res.statusCode ?? 0,
                 statusText: res.statusMessage ?? '',
                 headers: respHeaders,
+                ...(setCookies && setCookies.length > 0 ? { setCookies } : {}),
                 rawBody: discardBody ? Buffer.alloc(0) : Buffer.concat(chunks),
                 receivedBytes: received,
                 truncated,
@@ -370,6 +382,7 @@ export async function executeProxyRequest(
       finalUrl: target.url.toString(),
       redirects,
       headers: hopResult.headers,
+      ...(hopResult.setCookies ? { setCookies: hopResult.setCookies } : {}),
       body: discardBody ? '' : decodedBuf.toString('utf8'),
       contentType: hopResult.headers['content-type'] ?? 'text/plain',
       sizeBytes: discardBody ? hopResult.receivedBytes : decodedBuf.length,
@@ -400,28 +413,31 @@ export interface SseStreamResult {
   totalMs: number;
   eventCount: number;
   bytesReceived: number;
-  stoppedReason: 'eof' | 'max-events' | 'timeout' | 'max-bytes';
+  stoppedReason: 'eof' | 'max-events' | 'timeout' | 'max-bytes' | 'http-error';
+  warnings?: string[];
+  errorBody?: string;
   events: SseCapturedEvent[];
 }
 
 /**
  * Connects to an SSE (Server-Sent Events) stream (e.g. AI LLM streaming APIs or live hooks)
- * with the same SSRF + DNS-pinning guard, capturing events + Time-To-First-Token (TTFT).
+ * with the same SSRF + DNS-pinning guard, redirect handling, UTF-8 multi-byte decoding,
+ * and Time-To-First-Token (TTFT) capture.
  */
 export async function executeSseStreamRequest(
   input: ProxyRequestInput & { maxEvents?: number; maxDurationMs?: number },
   options: { allowPrivate?: boolean } = {},
 ): Promise<SseStreamResult> {
-  const method = (input.method || 'GET').toUpperCase();
-  if (!ALLOWED_METHODS.has(method)) {
-    throw new Error(`Unsupported HTTP method: ${method}`);
+  let currentMethod = (input.method || 'GET').toUpperCase();
+  if (!ALLOWED_METHODS.has(currentMethod)) {
+    throw new Error(`Unsupported HTTP method: ${currentMethod}`);
   }
   const maxEvents = Math.min(Math.max(input.maxEvents ?? 40, 1), 200);
   const maxDurationMs = Math.min(Math.max(input.maxDurationMs ?? 8_000, 500), 25_000);
   const maxBytes = 2 * 1024 * 1024;
+  const followRedirects = input.followRedirects !== false;
 
-  const target = await validateProxyTargetUrl(input.url, { allowPrivate: options.allowPrivate });
-  const headers: Record<string, string> = {};
+  let activeHeaders: Record<string, string> = {};
   for (const [k, v] of Object.entries(input.headers ?? {})) {
     const trimmedKey = k.trim();
     const lower = trimmedKey.toLowerCase();
@@ -429,146 +445,238 @@ export async function executeSseStreamRequest(
     if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(trimmedKey) || /[\r\n\0]/.test(String(v))) {
       throw new Error(`Invalid CRLF or illegal characters in header "${k}"`);
     }
-    headers[trimmedKey] = String(v);
+    activeHeaders[trimmedKey] = String(v);
   }
-  if (!Object.keys(headers).some((k) => k.toLowerCase() === 'accept')) {
-    headers['Accept'] = 'text/event-stream';
+  if (!Object.keys(activeHeaders).some((k) => k.toLowerCase() === 'accept')) {
+    activeHeaders['Accept'] = 'text/event-stream';
   }
-  if (!Object.keys(headers).some((k) => k.toLowerCase() === 'user-agent')) {
-    headers['User-Agent'] = `DevAnvil/${DEVANVIL_VERSION} (Local SSE Studio)`;
-  }
-
-  let bodyBuf: Buffer | undefined;
-  if (input.body && method !== 'GET' && method !== 'HEAD') {
-    bodyBuf = Buffer.from(input.body, 'utf8');
-    if (bodyBuf.byteLength > DEFAULT_MAX_BODY_BYTES) {
-      throw new Error(`SSE request body exceeds ${DEFAULT_MAX_BODY_BYTES} byte limit`);
-    }
-    headers['Content-Length'] = String(bodyBuf.length);
+  if (!Object.keys(activeHeaders).some((k) => k.toLowerCase() === 'user-agent')) {
+    activeHeaders['User-Agent'] = `DevAnvil/${DEVANVIL_VERSION} (Local SSE Studio)`;
   }
 
+  let currentBody = input.body ?? '';
+  let currentUrl = input.url;
+  let redirects = 0;
+  const warnings: string[] = [];
   const startedAt = performance.now();
-  const transport = target.url.protocol === 'https:' ? https : http;
-  const port = target.url.port ? Number(target.url.port) : target.url.protocol === 'https:' ? 443 : 80;
-  const candidates = getCandidateAddresses(target);
 
-  const attemptSse = (addr: { address: string; family: 4 | 6 }) =>
-    new Promise<SseStreamResult>((resolve, reject) => {
-      let settled = false;
-      let ttfbMs = 0;
-      let bytesReceived = 0;
-      let bufferText = '';
-      const events: SseCapturedEvent[] = [];
-      let stoppedReason: SseStreamResult['stoppedReason'] = 'eof';
-      let status = 0;
-      let contentType = 'text/event-stream';
+  while (true) {
+    const target = await validateProxyTargetUrl(currentUrl, { allowPrivate: options.allowPrivate });
+    const reqHeaders: Record<string, string> = { ...activeHeaders };
+    let bodyBuf: Buffer | undefined;
+    if (currentBody && currentMethod !== 'GET' && currentMethod !== 'HEAD') {
+      bodyBuf = Buffer.from(currentBody, 'utf8');
+      if (bodyBuf.byteLength > DEFAULT_MAX_BODY_BYTES) {
+        throw new Error(`SSE request body exceeds ${DEFAULT_MAX_BODY_BYTES} byte limit`);
+      }
+      reqHeaders['Content-Length'] = String(bodyBuf.length);
+    }
 
-      const finish = (reason: SseStreamResult['stoppedReason'], req: http.ClientRequest) => {
-        if (settled) return;
-        settled = true;
-        stoppedReason = reason;
-        clearTimeout(timer);
-        req.destroy();
-        resolve({
-          status,
-          contentType,
-          finalUrl: target.url.toString(),
-          ttfbMs: Math.round(ttfbMs * 100) / 100,
-          totalMs: Math.round((performance.now() - startedAt) * 100) / 100,
-          eventCount: events.length,
-          bytesReceived,
-          stoppedReason,
-          events,
-        });
-      };
+    const transport = target.url.protocol === 'https:' ? https : http;
+    const port = target.url.port ? Number(target.url.port) : target.url.protocol === 'https:' ? 443 : 80;
+    const candidates = getCandidateAddresses(target);
 
-      const req = transport.request(
-        {
-          hostname: target.url.hostname,
-          port,
-          path: `${target.url.pathname}${target.url.search}`,
-          method,
-          headers,
-          lookup: buildPinnedLookup(addr),
-        },
-        (res) => {
-          status = res.statusCode ?? 0;
-          contentType = String(res.headers['content-type'] ?? 'text/event-stream');
-          ttfbMs = performance.now() - startedAt;
+    type SseAttemptOutcome =
+      | { kind: 'redirect'; status: number; location: string }
+      | { kind: 'result'; result: SseStreamResult };
 
-          res.on('data', (chunk: Buffer) => {
-            if (settled) return;
-            bytesReceived += chunk.length;
-            if (bytesReceived > maxBytes) {
-              finish('max-bytes', req);
-              return;
+    const attemptSse = (addr: { address: string; family: 4 | 6 }) =>
+      new Promise<SseAttemptOutcome>((resolve, reject) => {
+        let settled = false;
+        let ttfbMs = 0;
+        let bytesReceived = 0;
+        let bufferText = '';
+        const decoder = new StringDecoder('utf8');
+        const events: SseCapturedEvent[] = [];
+        let status = 0;
+        let contentType = 'text/event-stream';
+        let errorChunks: Buffer[] = [];
+
+        const processFrames = (flushFinal = false) => {
+          if (flushFinal) {
+            bufferText += decoder.end().replace(/\r\n/g, '\n');
+          }
+          let sep = bufferText.indexOf('\n\n');
+          while (sep !== -1) {
+            const rawFrame = bufferText.slice(0, sep);
+            bufferText = bufferText.slice(sep + 2);
+            sep = bufferText.indexOf('\n\n');
+            if (!rawFrame.trim()) continue;
+            let evName = 'message';
+            let evId: string | undefined;
+            const dataLines: string[] = [];
+            for (const line of rawFrame.split('\n')) {
+              if (line.startsWith(':')) continue;
+              if (line.startsWith('event:')) evName = line.slice(6).trim();
+              else if (line.startsWith('id:')) evId = line.slice(3).trim();
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
             }
-            bufferText += chunk.toString('utf8').replace(/\r\n/g, '\n');
-
-            let sep = bufferText.indexOf('\n\n');
-            while (sep !== -1) {
-              const rawFrame = bufferText.slice(0, sep);
-              bufferText = bufferText.slice(sep + 2);
-              sep = bufferText.indexOf('\n\n');
-
-              if (!rawFrame.trim()) continue;
-              let evName = 'message';
-              let evId: string | undefined;
-              const dataLines: string[] = [];
-              for (const line of rawFrame.split('\n')) {
-                if (line.startsWith(':')) continue;
-                if (line.startsWith('event:')) evName = line.slice(6).trim();
-                else if (line.startsWith('id:')) evId = line.slice(3).trim();
-                else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
-              }
-              if (dataLines.length > 0) {
-                if (events.length === 0) ttfbMs = performance.now() - startedAt;
-                events.push({
-                  index: events.length + 1,
-                  event: evName,
-                  id: evId,
-                  data: dataLines.join('\n'),
-                  deltaMs: Math.round((performance.now() - startedAt) * 100) / 100,
-                });
-                if (events.length >= maxEvents) {
-                  finish('max-events', req);
-                  return;
-                }
-              }
+            if (dataLines.length > 0) {
+              if (events.length === 0) ttfbMs = performance.now() - startedAt;
+              events.push({
+                index: events.length + 1,
+                event: evName,
+                id: evId,
+                data: dataLines.join('\n'),
+                deltaMs: Math.round((performance.now() - startedAt) * 100) / 100,
+              });
+              if (events.length >= maxEvents) return true;
             }
-          });
+          }
+          return false;
+        };
 
-          res.on('end', () => finish('eof', req));
-          res.on('error', (err) => {
-            if (!settled) {
-              settled = true;
-              clearTimeout(timer);
-              reject(err);
-            }
-          });
-        },
-      );
-
-      const timer = setTimeout(() => finish('timeout', req), maxDurationMs);
-      req.on('error', (err) => {
-        if (!settled) {
+        const finish = (reason: SseStreamResult['stoppedReason'], req: http.ClientRequest) => {
+          if (settled) return;
           settled = true;
           clearTimeout(timer);
-          reject(err);
-        }
-      });
-      if (bodyBuf) req.write(bodyBuf);
-      req.end();
-    });
+          if (reason === 'eof') processFrames(true);
+          req.destroy();
+          const errorBody =
+            reason === 'http-error' && errorChunks.length > 0
+              ? Buffer.concat(errorChunks).toString('utf8').slice(0, 8192)
+              : undefined;
+          resolve({
+            kind: 'result',
+            result: {
+              status,
+              contentType,
+              finalUrl: target.url.toString(),
+              ttfbMs: Math.round(ttfbMs * 100) / 100,
+              totalMs: Math.round((performance.now() - startedAt) * 100) / 100,
+              eventCount: events.length,
+              bytesReceived,
+              stoppedReason: reason,
+              ...(warnings.length > 0 ? { warnings } : {}),
+              ...(errorBody ? { errorBody } : {}),
+              events,
+            },
+          });
+        };
 
-  let lastErr: unknown;
-  for (let i = 0; i < candidates.length; i++) {
-    try {
-      return await attemptSse(candidates[i]!);
-    } catch (err) {
-      lastErr = err;
-      if (!isRetryableConnectError(err) || i === candidates.length - 1) throw err;
+        const req = transport.request(
+          {
+            hostname: target.url.hostname,
+            port,
+            path: `${target.url.pathname}${target.url.search}`,
+            method: currentMethod,
+            headers: reqHeaders,
+            lookup: buildPinnedLookup(addr),
+          },
+          (res) => {
+            status = res.statusCode ?? 0;
+            contentType = String(res.headers['content-type'] ?? '');
+            ttfbMs = performance.now() - startedAt;
+
+            const loc = typeof res.headers['location'] === 'string' ? res.headers['location'] : undefined;
+            if (followRedirects && [301, 302, 303, 307, 308].includes(status) && loc) {
+              settled = true;
+              clearTimeout(timer);
+              res.resume();
+              req.destroy();
+              resolve({ kind: 'redirect', status, location: loc });
+              return;
+            }
+
+            if (status >= 400) {
+              warnings.push(`SSE endpoint returned HTTP error status ${status}`);
+              res.on('data', (chunk: Buffer) => {
+                if (bytesReceived < 8192) errorChunks.push(chunk);
+                bytesReceived += chunk.length;
+              });
+              res.on('end', () => finish('http-error', req));
+              res.on('error', () => finish('http-error', req));
+              return;
+            }
+
+            if (contentType && !contentType.toLowerCase().includes('text/event-stream')) {
+              warnings.push(`Unexpected SSE Content-Type "${contentType}" (expected text/event-stream)`);
+            }
+
+            res.on('data', (chunk: Buffer) => {
+              if (settled) return;
+              bytesReceived += chunk.length;
+              if (bytesReceived > maxBytes) {
+                finish('max-bytes', req);
+                return;
+              }
+              bufferText += decoder.write(chunk).replace(/\r\n/g, '\n');
+              if (processFrames(false)) {
+                finish('max-events', req);
+              }
+            });
+
+            res.on('end', () => finish('eof', req));
+            res.on('error', (err) => {
+              if (!settled) {
+                settled = true;
+                clearTimeout(timer);
+                reject(err);
+              }
+            });
+          },
+        );
+
+        const remainingMs = Math.max(100, maxDurationMs - (performance.now() - startedAt));
+        const timer = setTimeout(() => finish('timeout', req), remainingMs);
+        req.on('error', (err) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+          }
+        });
+        if (bodyBuf) req.write(bodyBuf);
+        req.end();
+      });
+
+    let outcome: SseAttemptOutcome | undefined;
+    let lastErr: unknown;
+    for (let i = 0; i < candidates.length; i++) {
+      try {
+        outcome = await attemptSse(candidates[i]!);
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (!isRetryableConnectError(err) || i === candidates.length - 1) throw err;
+      }
+    }
+    if (!outcome) {
+      throw lastErr instanceof Error ? lastErr : new Error('SSE stream request failed');
+    }
+
+    if (outcome.kind === 'result') {
+      return outcome.result;
+    }
+
+    redirects++;
+    if (redirects > MAX_REDIRECTS) {
+      throw new Error(`Exceeded maximum SSE redirect hops (${MAX_REDIRECTS})`);
+    }
+    const nextUrlObj = new URL(outcome.location, target.url);
+    const originChanged = nextUrlObj.origin !== target.url.origin;
+    const protocolDowngrade = target.url.protocol === 'https:' && nextUrlObj.protocol === 'http:';
+    if ((originChanged || protocolDowngrade) && !input.forwardAuthHeadersOnCrossOriginRedirect) {
+      const extraSensitive = new Set(
+        (input.sensitiveRedirectHeaders ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean),
+      );
+      const filtered: Record<string, string> = {};
+      const strippedNames: string[] = [];
+      for (const [hk, hv] of Object.entries(activeHeaders)) {
+        if (isSensitiveRedirectHeader(hk, extraSensitive)) strippedNames.push(hk);
+        else filtered[hk] = hv;
+      }
+      if (strippedNames.length > 0) {
+        warnings.push(
+          `Stripped ${strippedNames.join(', ')} header(s) on SSE cross-origin redirect (${target.url.origin} -> ${nextUrlObj.origin}).`,
+        );
+      }
+      activeHeaders = filtered;
+    }
+    currentUrl = nextUrlObj.toString();
+    if (outcome.status === 303 || ((outcome.status === 301 || outcome.status === 302) && currentMethod === 'POST')) {
+      currentMethod = 'GET';
+      currentBody = '';
     }
   }
-  throw lastErr instanceof Error ? lastErr : new Error('SSE stream request failed');
 }

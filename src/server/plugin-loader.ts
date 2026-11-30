@@ -195,11 +195,16 @@ export class PluginLoader {
     }
     const plugin = this.listPlugins().find((p) => p.id === pluginId);
     if (!plugin) return false;
-    const resolvedDir = path.resolve(plugin.dirPath);
-    if (!resolvedDir.startsWith(`${this.pluginsDir}${path.sep}`)) {
+    const realRoot = fs.realpathSync(this.pluginsDir);
+    const lstat = fs.lstatSync(plugin.dirPath);
+    if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
+      throw new Error('Refused to delete symlinked or non-directory plugin');
+    }
+    const realDir = fs.realpathSync(plugin.dirPath);
+    if (!realDir.startsWith(`${realRoot}${path.sep}`)) {
       throw new Error('Blocked plugin deletion outside plugins directory');
     }
-    fs.rmSync(resolvedDir, { recursive: true, force: true });
+    fs.rmSync(realDir, { recursive: true, force: true });
     return true;
   }
 
@@ -329,12 +334,20 @@ export class PluginLoader {
     });
   }
 
-  public scaffoldPlugin(rawId: string): { dirPath: string; manifestPath: string; handlerPath: string } {
+  public scaffoldPlugin(
+    rawId: string,
+    options?: { overwrite?: boolean },
+  ): { dirPath: string; manifestPath: string; handlerPath: string } {
     const id = rawId.trim().toLowerCase().replace(/[^a-z0-9-_]+/g, '-');
     if (!VALID_PLUGIN_ID.test(id)) {
       throw new Error(`Invalid plugin id "${rawId}". Use lowercase letters, digits, hyphens (2-49 chars).`);
     }
     const dirPath = path.join(this.pluginsDir, id);
+    const manifestPath = path.join(dirPath, 'plugin.json');
+    const handlerPath = path.join(dirPath, 'handler.js');
+    if (!options?.overwrite && (fs.existsSync(manifestPath) || fs.existsSync(handlerPath))) {
+      throw new Error(`Plugin "${id}" already exists at ${dirPath}. Refusing to overwrite existing plugin code.`);
+    }
     fs.mkdirSync(dirPath, { recursive: true });
 
     const manifest: DevAnvilPluginManifest = {
@@ -345,8 +358,6 @@ export class PluginLoader {
       inputPlaceholder: 'Enter text or JSON input…',
       entry: 'handler.js',
     };
-    const manifestPath = path.join(dirPath, 'plugin.json');
-    const handlerPath = path.join(dirPath, 'handler.js');
 
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
     fs.writeFileSync(

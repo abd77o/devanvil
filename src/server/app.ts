@@ -315,7 +315,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
       const relativePath = pathname.slice(5) || '/';
       const query: Record<string, string> = {};
       urlObj.searchParams.forEach((v, k) => {
-        query[k] = v;
+        query[k] = Object.prototype.hasOwnProperty.call(query, k) ? `${query[k]},${v}` : v;
       });
       await readBody(req, 512 * 1024);
       const matched = mockStore.match(method, relativePath, query);
@@ -371,7 +371,7 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
 
       const query: Record<string, string> = {};
       urlObj.searchParams.forEach((v, k) => {
-        query[k] = v;
+        query[k] = Object.prototype.hasOwnProperty.call(query, k) ? `${query[k]},${v}` : v;
       });
       const headers: Record<string, string> = {};
       for (const [k, v] of Object.entries(req.headers)) {
@@ -701,7 +701,12 @@ export function createDevAnvilServer(options: DevAnvilServerOptions = {}): DevAn
           server.off('error', rejectStart);
           const addr = server.address();
           const actualPort = typeof addr === 'object' && addr ? addr.port : bindPort;
-          const displayHost = bindHost === '0.0.0.0' ? 'localhost' : bindHost;
+          const displayHost =
+            bindHost === '0.0.0.0' || bindHost === '::'
+              ? 'localhost'
+              : bindHost.includes(':') && !bindHost.startsWith('[')
+                ? `[${bindHost}]`
+                : bindHost;
           resolveStart({ host: bindHost, port: actualPort, url: `http://${displayHost}:${actualPort}` });
         });
       }),

@@ -667,7 +667,7 @@
                       }
                       openInApiStudio({
                         method: ev.method,
-                        url: `${window.location.origin}/hook/${activeChannel}${ev.path}`,
+                        url: `${window.location.origin}/hook/${encodeURIComponent(activeChannel)}${ev.path}`,
                         headers: cleanHeaders,
                         body: ev.body || '',
                       });

@@ -55,8 +55,8 @@ DevAnvil is structured into four cleanly separated layers with **zero runtime th
 |    - cron.ts             5/6-field Cron parser, macros, UTC next runs           |
 |    - network.ts          IPv4 CIDR subnetting, chmod, WCAG contrast             |
 |    - curl.ts             cURL importer & code generator (fetch/Python/Go/…)     |
-|    - pipeline.ts         28-op Transform Pipelines (4 MB growth + trace caps)   |
-|    - secrets.ts          17-rule Secret Scanner, .env drift, Git staged, SARIF  |
+|    - pipeline.ts         31-op Transform Pipelines (4 MB growth + trace caps)   |
+|    - secrets.ts          19-rule Secret Scanner, .env drift, Git staged, SARIF  |
 |    - openapi.ts          OpenAPI 3.0 YAML/JSON parser & mock synthesizer        |
 |    - contract-drift.ts   OpenAPI 3.0 live response contract drift validator     |
 |    - oauth-protobuf.ts   RFC 7636 PKCE generator + Protobuf wire decoder        |
