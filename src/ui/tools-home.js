@@ -55,7 +55,7 @@
         h(
           'div',
           { class: 'home-hero-copy' },
-          h('div', { class: 'home-eyebrow' }, h('span', { class: 'pulse-dot' }), 'LOCAL-FIRST DEVELOPER OS · v2.1.5'),
+          h('div', { class: 'home-eyebrow' }, h('span', { class: 'pulse-dot' }), 'LOCAL-FIRST DEVELOPER OS · v2.2.0'),
           h('h2', { class: 'home-title' }, 'Sovereign tooling for serious developers.'),
           h('p', { class: 'home-lede' }, '18 offline Studios, 16 MCP tools, Secret Guard, JWT, OpenAPI mocks and SQL EXPLAIN — all running on your machine with zero dependencies and zero telemetry.'),
           h(

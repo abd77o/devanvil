@@ -9,7 +9,7 @@ on:
       release_tag:
         description: 'Release tag to build & publish (e.g. v2.1.4)'
         required: true
-        default: 'v2.1.5'
+        default: 'v2.2.0'
         type: string
       skip_npm:
         description: 'Skip npm publish step (useful when version is already on npm)'

@@ -8,12 +8,12 @@
 
 [![Live Playground](https://img.shields.io/badge/Live_Playground-Try_in_Browser-f59e0b?style=for-the-badge)](https://abd77o.github.io/devanvil/)
 [![npm](https://img.shields.io/npm/v/devanvil?style=for-the-badge&color=cb3837&label=npm)](https://www.npmjs.com/package/devanvil)
-[![Tests Passing](https://img.shields.io/badge/tests-103%2F103%20passing-10b981?style=for-the-badge)](tests/)
+[![Tests Passing](https://img.shields.io/badge/tests-111%2F111%20passing-10b981?style=for-the-badge)](tests/)
 [![Zero Runtime Deps](https://img.shields.io/badge/Runtime_Deps-0-10b981?style=for-the-badge)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
 **توقّف عن لصق الـ JWT ومفاتيح `.env` وملفات OpenAPI وسجلات الإنتاج في مواقع مليئة بالإعلانات والتتبع.**  
-**DevAnvil v2.1** هو منصة مطورين محلية **أوفلاين 100%** مع **صفر مكتبات تشغيل خارجية (`0 dependencies`)**، تجمع **18 استوديو احترافيًا** + **خادم MCP لوكلاء الذكاء الاصطناعي (16 أداة)** + **كاشف OpenAPI Contract Drift + مسجّل ترافيك API** + **محلّل OAuth2 PKCE و Protobuf الثنائي** + **اختبار ضغط HTTP ببوابات CI** + **محلل SQL EXPLAIN** + **محلل Logs** + **إضافات محلية معزولة بـ Worker Threads + VM**!
+**DevAnvil v2.2** هو منصة مطورين محلية **أوفلاين 100%** مع **صفر مكتبات تشغيل خارجية (`0 dependencies`)**، تجمع **18 استوديو احترافيًا** + **خادم MCP لوكلاء الذكاء الاصطناعي (16 أداة)** + **كاشف OpenAPI Contract Drift + مسجّل ترافيك API** + **محلّل OAuth2 PKCE و Protobuf الثنائي** + **اختبار ضغط HTTP ببوابات CI** + **محلل SQL EXPLAIN** + **محلل Logs** + **إضافات محلية معزولة بـ Worker Threads + VM**!
 
 <br />
 
@@ -43,7 +43,7 @@ brew install abd77o/tap/devanvil && devanvil serve
 ### 3. التثبيت المحلي بسطر واحد (مثبّت على الإصدار مع تحقق SHA-256) أو عبر Docker المُحصّن
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/v2.1.5/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/v2.2.0/install.sh | bash
 # أو Docker (مع ملاحظة ربط Volume قابل للكتابة عند استخدام --workspace مع read_only: true):
 git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d
 ```
@@ -71,9 +71,9 @@ git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compos
 
 ---
 
-## الـ 18 استوديو المدمجة (إصدار v2.1)
+## الـ 18 استوديو المدمجة (إصدار v2.2)
 
-1. **Contract, Auth & Protobuf (جديد في v2.1)**: **كاشف OpenAPI Contract Drift (`devanvil drift`)** بمقياس توافق 0–100 وبوابات CI + **مسجّل الترافيك الحي -> OpenAPI 3.0.3 / Mocks / Collection** (مع إخفاء الترويسات الحساسة تلقائيًا) + **مختبر OAuth 2.0 / OIDC PKCE (`devanvil pkce`)** + **فك تشفير Protobuf الثنائي الخام مع `.proto` Mapper (`devanvil proto`)**!
+1. **Contract, Auth & Protobuf (منذ v2.1)**: **كاشف OpenAPI Contract Drift (`devanvil drift`)** بمقياس توافق 0–100 وبوابات CI + **مسجّل الترافيك الحي -> OpenAPI 3.0.3 / Mocks / Collection** (مع إخفاء الترويسات الحساسة تلقائيًا) + **مختبر OAuth 2.0 / OIDC PKCE (`devanvil pkce`)** + **فك تشفير Protobuf الثنائي الخام مع `.proto` Mapper (`devanvil proto`)**!
 2. **Load Bench & SQL Explain**: **مختبر ضغط HTTP متزامن (`devanvil load`)** مع بوابات CI (`--max-p95` / `--min-rps` / `--max-error-rate`) لحساب RPS و P50/P90/P95/P99 ومخطط Histogram بحماية SSRF + **محلّل ومصوّر خطط استعلامات PostgreSQL و SQLite (`devanvil explain`)** لكشف Seq Scans و Disk Sorts وأخطاء التقدير تلقائيًا!
 3. **Log Analyzer & Zero-Trust Plugins**: **محلّل ملفات NDJSON / Server Logs (`devanvil logs`)** مع توحيد بصمات الأخطاء (Error Fingerprinting) وحساب P95 وكشف الأسرار المسربة + **نظام إضافات محلية معزول بـ `worker_threads + node:vm` (`~/.devanvil/plugins`)** بدون صلاحيات ملفات أو شبكة (سقف 48MB ومهلة 500ms).
 4. **Workspaces, Import & MCP**: مساحات عمل متوافقة مع Git (`devanvil.json`) تدعم **`{{env.VAR}}`** و **`devanvil.local.json`** + تدقيق أسرار تلقائي + **نسخ مشفّرة `.anvil` (AES-256-GCM)** + **مشغّل اختبارات Collections مع Request Chaining و JUnit XML (`devanvil run`)** + استيراد **Postman/HAR/`.http`** + خادم **MCP (`devanvil mcp` over `stdio` و `POST /mcp` Streamable HTTP — 16 أداة أوفلاين)**.
@@ -110,7 +110,7 @@ git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compos
   - يدعم حماية التوكن (`--auth-token auto` أو `DEVANVIL_AUTH_TOKEN`) بمقارنة زمنية ثابتة، مع نافذة مصادقة داخلية نظيفة (بدون `window.prompt`) ودعم `?token=` لبث Webhooks عبر SSE.
 - **حماية SSRF + تثبيت الـ IP المزدوج (Dual-Stack IPv6→IPv4 Pinning)**: يحظر الشبكات الخاصة و `169.254.169.254`، ويزيل `Authorization`/`Cookie` عند إعادة التوجيه عبر نطاقات مختلفة (RFC 9110) مع عرض تحذير واضح للمطور في API Studio.
 - **سقوف صارمة للذاكرة وحماية الاستقرار**: سقف `64 KB` لكل Webhook و `8 MB` إجماليًا مع إغلاق فوري لاتصالات SSE، سقف `256 KB` لمسارات Mock مع تنقيح تلقائي للأسرار في `recordAsMock`، سقف `4 MB` لمنع التضخم الأسي في Pipelines، دعم استيراد HAR حتى `25 MB`، وتنقيح استجابات الخطأ `500` دون تسريب مسارات النظام (مع `--verbose` لتسجيل التفاصيل في `stderr`).
-- **103/103 اختبار آلي ناجح** عبر 19 حزمة تشمل اختبارات اختراق أمني، تحصين وموثوقية، تحقق DOM/UI للـ 18 استوديو، وتكامل MCP و SSE و CLI و Playwright E2E.
+- **111/111 اختبار آلي ناجح** عبر 19 حزمة تشمل اختبارات اختراق أمني، تحصين وموثوقية، تحقق DOM/UI للـ 18 استوديو، وتكامل MCP و SSE و CLI و Playwright E2E.
 
 ### قياسات الأداء الحقيقية (`npm run bench`)
 

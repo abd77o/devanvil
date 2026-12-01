@@ -13,7 +13,7 @@ inputs:
   version:
     description: 'DevAnvil npm version to execute (pinned to matching release by default)'
     required: false
-    default: '2.1.5'
+    default: '2.2.0'
   target:
     description: 'Directory to scan, .env file path, devanvil.json workspace, or URL (for load)'
     required: false

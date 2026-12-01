@@ -2,6 +2,16 @@
 
 All notable changes to **DevAnvil** are documented in this file.
 
+## [2.2.0] - 2026-12-01
+
+### Added
+- **Control Center (`#control-center`, default route)** (`src/ui/tools-home.js`): A local-first landing dashboard with live `/api/health` runtime status, first-60-seconds onboarding (OpenAPI mock, Secret Guard redaction, MCP wire-up), featured Studio actions, trust badges, and ⌘K/Ctrl+K command-menu entry — without removing or changing any existing Studio
+- **Molten Obsidian Refined design system** (`src/ui/styles.css`, `src/ui/index.html`, `src/ui/app.js`): refreshed topbar/sidebar/cards/buttons, local-first `127.0.0.1 · 0 deps` status badge, stronger keyboard `:focus-visible` rings, responsive Control Center grids, light-theme parity, and `prefers-reduced-motion` support
+
+### Changed
+- **Professional release polish**: README/README.ar badges and test counts updated to **111/111 passing**, Studio screenshots and all synchronized version pins moved to `v2.2.0`, LAUNCH_KIT/ROADMAP/SECURITY/Homebrew docs aligned, and the UI DOM contract now asserts **Control Center + 18 Studios**
+- **No breaking changes**: zero runtime dependencies remain; all 18 Studios, CLI commands, HTTP routes, MCP tools, security guards and workspace formats are unchanged
+
 ## [2.1.5] - 2026-11-28
 
 ### Security & Storage Integrity Fixes

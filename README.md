@@ -14,14 +14,14 @@
 [![CI](https://github.com/abd77o/devanvil/actions/workflows/ci.yml/badge.svg)](https://github.com/abd77o/devanvil/actions/workflows/ci.yml)
 [![Node.js 20+](https://img.shields.io/badge/node-%3E%3D20.0.0-339933?style=flat-square)](https://nodejs.org)
 [![TypeScript Strict](https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square)](tsconfig.json)
-[![Tests Passing](https://img.shields.io/badge/tests-103%2F103%20passing-10b981?style=flat-square)](tests/)
+[![Tests Passing](https://img.shields.io/badge/tests-111%2F111%20passing-10b981?style=flat-square)](tests/)
 [![MCP Server](https://img.shields.io/badge/MCP_Server-16_Offline_Tools-38bdf8?style=flat-square)](#ai-agent-mcp-server)
 [![DevAnvil MCP server](https://glama.ai/mcp/servers/abd77o/devanvil/badges/score.svg)](https://glama.ai/mcp/servers/abd77o/devanvil)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Offline First](https://img.shields.io/badge/privacy-100%25%20offline%20%7C%200%20telemetry-0f172a?style=flat-square)](SECURITY.md)
 
 **Stop pasting production JWTs, `.env` secrets, OpenAPI specs, SSL certs, SQL query plans, Protobuf binaries, and logs into ad-filled websites.**  
-**DevAnvil v2.1** is the sovereign, self-hosted, **zero-runtime-dependency**, **100% offline** developer platform combining **18 high-craft studios** + **16-tool AI Agent MCP Server** + **OpenAPI Contract Drift & Traffic Recorder** + **OAuth2 PKCE & Protobuf Wire Inspector** + **Chained API Test Runner** + **HTTP Load Benchmarker (with CI Thresholds)** + **Worker+VM Plugin Sandbox** in one runtime.
+**DevAnvil v2.2** is the sovereign, self-hosted, **zero-runtime-dependency**, **100% offline** developer platform combining **18 high-craft studios** + **16-tool AI Agent MCP Server** + **OpenAPI Contract Drift & Traffic Recorder** + **OAuth2 PKCE & Protobuf Wire Inspector** + **Chained API Test Runner** + **HTTP Load Benchmarker (with CI Thresholds)** + **Worker+VM Plugin Sandbox** in one runtime.
 
 [Try Live Demo](https://abd77o.github.io/devanvil/) · [Quickstart](#30-second-quickstart) · [MCP Server](#ai-agent-mcp-server) · [Studio Gallery](#studio-gallery) · [18 Studios](#18-built-in-studios) · [Benchmarks](#performance-benchmarks) · [CLI & Examples](#cli-and-examples) · [Security](#security-by-design) · [Roadmap](docs/ROADMAP.md)
 
@@ -39,7 +39,7 @@ Developers routinely juggle 15+ browser tabs and heavy Electron apps for JWT ins
 
 Static browser toolkits cannot bypass CORS, cannot run a real HTTP Mock server, cannot stream live Webhooks over SSE, and cannot act as CI gates. **DevAnvil solves all of it with `0` runtime npm dependencies.**
 
-| Capability | **DevAnvil v2.1** | Static Dev-Tool Sites | CyberChef | Cloud API Clients |
+| Capability | **DevAnvil v2.2** | Static Dev-Tool Sites | CyberChef | Cloud API Clients |
 | :--- | :---: | :---: | :---: | :---: |
 | **Zero runtime npm dependencies** | **Yes (`0`)** | No | No | No |
 | **100% Offline & Zero Telemetry** | **Yes** | Varies | Yes | No (cloud/login) |
@@ -78,7 +78,7 @@ devanvil serve
 
 ### Option 4: 1-Line Standalone Binary (SHA-256 Verified) or Docker (`read_only` + `cap_drop: ALL`)
 ```bash
-curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/v2.1.5/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/abd77o/devanvil/v2.2.0/install.sh | bash
 # or Docker (with optional read-write volume for --workspace / plugins):
 git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compose up -d
 ```
@@ -143,7 +143,7 @@ Estimate BPE tokens across English, Arabic, CJK & code for Claude, GPT, Gemini &
 ### Network, API & Contracts
 1. **API Studio** — CORS-free HTTP/HTTPS client with DNS/TTFB/Total timings, `{{VAR}}` & `{{env.SECRET}}` interpolation, **Record response -> Live `/mock/*`**, auto **Traffic Recording**, **Live SSE Stream Tester (with TTFT)**, Auth Helper, Save-to-Collection, cURL importer, and 4-language codegen.
 2. **Workspaces, Import & MCP** — Git-native `devanvil.json` Collections & Environments manager with **Workspace Secret Audit**, gitignored `devanvil.local.json` overrides, **AES-256-GCM `.anvil` Encrypted Backups**, **Visual Assertions & Request Chaining Builder** (`devanvil run --junit`), **Postman v2.1 / HAR 1.2 / `.http` Importer**, and copy-ready **16-Tool MCP** configs.
-3. **Contract, Auth & Protobuf (New in v2.1!)** — **OpenAPI Contract Drift Detector** (breaking vs warning drift + 0–100 score + `devanvil drift`), **Live Traffic Recorder -> Inferred OpenAPI 3.0.3 / Mocks / Collection**, **OAuth 2.0 / OIDC PKCE (S256) Debugger** (`devanvil pkce`), and **Zero-Dep Protobuf Binary Wire Decoder + `.proto` Schema Mapper** (`devanvil proto`).
+3. **Contract, Auth & Protobuf (introduced in v2.1)** — **OpenAPI Contract Drift Detector** (breaking vs warning drift + 0–100 score + `devanvil drift`), **Live Traffic Recorder -> Inferred OpenAPI 3.0.3 / Mocks / Collection**, **OAuth 2.0 / OIDC PKCE (S256) Debugger** (`devanvil pkce`), and **Zero-Dep Protobuf Binary Wire Decoder + `.proto` Schema Mapper** (`devanvil proto`).
 4. **TLS, GraphQL & WebSocket** — **X.509 / SSL Certificate Inspector** (offline PEM + live SSRF-guarded TLS handshake), **GraphQL Studio** (queries, variables & 1-click Schema Introspection), and zero-dependency **RFC 6455 WebSocket Live Tester**.
 5. **Mock & Live SSE Webhooks** — Dynamic Mock API server (`/mock/*`) with `:param` routes, custom latency/headers, template interpolation, plus a real-time **SSE Webhook Inspector** (`/hook/:channel`) with 1-click **Replay -> API Studio**.
 6. **OpenAPI -> Instant Mock Server** — Parse OpenAPI 3.x / Swagger 2.0 YAML/JSON specs, resolve `$ref` schemas safely, and **mount every route live at `/mock/*` in one click**.
@@ -249,7 +249,7 @@ See [docs/architecture.md](docs/architecture.md), [docs/API_REFERENCE.md](docs/A
 
 ## Security by Design
 
-Verified continuously by our dedicated adversarial security, hardening, UI DOM contract & integration test suite (`tests/` — **103/103 tests passing**). Full threat model & authentication guide in [SECURITY.md](SECURITY.md).
+Verified continuously by our dedicated adversarial security, hardening, UI DOM contract & integration test suite (`tests/` — **111/111 tests passing**). Full threat model & authentication guide in [SECURITY.md](SECURITY.md).
 
 - **Zero Runtime Dependencies (`"dependencies": {}`)**: `npm audit` reports **0 vulnerabilities** and zero transitive supply-chain surface.
 - **Loopback-First, DNS-Rebinding & Optional Token Auth**: Binds `127.0.0.1` by default, enforces a strict `Host` allowlist (`--allow-host`) across `/api/*`, `/mcp`, `/mock/*`, and `/hook/*` and an `Origin` guard across `/api/*`, `/mcp`, and browser requests to `/hook/*`, isolates host `process.env` from HTTP `{{env.*}}` interpolation by default (`--allow-process-env` / `--env-allow`), confines HTTP `/mcp` filesystem scans to the workspace root (disabled on unauthenticated non-loopback binds), and supports constant-time Bearer / `X-DevAnvil-Token` auth (`--auth-token auto` / `DEVANVIL_AUTH_TOKEN`, plus `?token=` for SSE streams) for LAN or Docker deployments.

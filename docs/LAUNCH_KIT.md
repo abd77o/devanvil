@@ -1,9 +1,9 @@
-# DevAnvil v2.1.1 — Master Launch Kit & Growth Playbook
+# DevAnvil v2.2.0 — Master Launch Kit & Growth Playbook
 
-Everything you need to launch **DevAnvil v2.1.1** across **Hacker News (Show HN)**, **Reddit**, **X / Twitter**, **LinkedIn**, **Product Hunt**, **Dev.to / Hashnode**, **MCP Directories**, and **Developer Newsletters** — written in **anti-hype, high-signal engineering prose** tailored to each community's rules.
+Everything you need to launch **DevAnvil v2.2.0** across **Hacker News (Show HN)**, **Reddit**, **X / Twitter**, **LinkedIn**, **Product Hunt**, **Dev.to / Hashnode**, **MCP Directories**, and **Developer Newsletters** — written in **anti-hype, high-signal engineering prose** tailored to each community's rules.
 
 > **Ready-to-attach visual assets already in `docs/`:**
-> - **Social Preview / OpenGraph Card (1280×640, v2.1.1):** `docs/social-preview.png` (also upload in GitHub → Settings → General → Social Preview)
+> - **Social Preview / OpenGraph Card (1280×640, v2.2.0):** `docs/social-preview.png` (also upload in GitHub → Settings → General → Social Preview)
 > - **Animated Studio Walkthrough GIF:** `docs/demo.gif`
 > - **Hero Banner:** `docs/hero-banner.png`
 > - **Studio Screenshots:** `docs/studio-openapi.png`, `docs/studio-secrets.png`, `docs/studio-llm.png`, `docs/architecture.png`
@@ -96,7 +96,7 @@ I built an 18-studio offline Developer Platform + 16-tool MCP Server in Node.js 
 ```markdown
 Over the last few weeks I challenged myself to see how far modern **Node.js 20/22 built-ins alone** can go without pulling in Express, Axios, Zod, js-yaml, or a single runtime dependency (`"dependencies": {}`).
 
-The result is **DevAnvil v2.1.1** — an MIT-licensed, 100% offline developer workbench (~202 KB on npm) that ships a 18-studio web UI, pipeable CLI, ESM library, and a 16-tool MCP server (`stdio` + Streamable HTTP `POST /mcp`).
+The result is **DevAnvil v2.2.0** — an MIT-licensed, 100% offline developer workbench (~202 KB on npm) that ships a 18-studio web UI, pipeable CLI, ESM library, and a 16-tool MCP server (`stdio` + Streamable HTTP `POST /mcp`).
 
 ### Interesting Node.js implementation details
 - **Zero-Trust Plugin Sandbox (`src/server/plugin-loader.ts`)**: Runs user plugins inside `node:worker_threads` + `node:vm` (`codeGeneration: { strings: false, wasm: false }`) with JSON-serialized primitive boundaries to block `constructor.constructor` escapes, a 48 MB V8 resource limit, and `worker.terminate()` on timeout.
@@ -119,7 +119,7 @@ Would love feedback from fellow Node engineers — especially on the `worker_thr
 ### B. `r/selfhosted` (Privacy, Local-First & Docker Angle)
 **Title:**
 ```text
-DevAnvil v2.1: 100% offline, zero-telemetry developer workbench (API client, mocks, webhooks, JWT, SQL EXPLAIN, MCP) in a tiny read-only container
+DevAnvil v2.2: 100% offline, zero-telemetry developer workbench (API client, mocks, webhooks, JWT, SQL EXPLAIN, MCP) in a tiny read-only container
 ```
 **Body:**
 ```markdown
@@ -363,7 +363,7 @@ How many tabs and cloud accounts does it take just to debug an API, inspect a JW
 
 Too many — and most of them tempt engineers into pasting sensitive production payloads into third-party sites.
 
-Today I'm sharing DevAnvil v2.1.1 — an open-source (MIT), 100% offline Developer Workbench, CLI, and 16-tool AI Agent MCP Server built in TypeScript/Node 20+ with strictly ZERO runtime npm dependencies (~202 KB).
+Today I'm sharing DevAnvil v2.2.0 — an open-source (MIT), 100% offline Developer Workbench, CLI, and 16-tool AI Agent MCP Server built in TypeScript/Node 20+ with strictly ZERO runtime npm dependencies (~202 KB).
 
 What's packed inside:
 • 18 Local Studios: CORS-free API Client + Multipart Builder, Traffic Recorder (redacts secrets → OpenAPI/Mocks), OpenAPI Contract Drift Detector, Live Mock & SSE Webhook Server, HTTP Load Benchmarker with P95/P99 CI gates, PostgreSQL/SQLite EXPLAIN Visualizer, Log Error Fingerprinting, Protobuf Binary Wire Decoder, Offline OAuth2/OIDC PKCE, TLS/X.509 Inspector, SARIF 2.1.0 Secret Guard, and XXE-safe XML/YAML/TOML/JSON/CSV converters.
@@ -387,7 +387,7 @@ I'd love to hear which local tools you still keep open every day!
 
 الأخطر أن كثيرًا من هذه الأدوات إما مليئة بالإعلانات، أو تطلب تسجيل دخول ومزامنة سحابية، أو تدفعنا لنسخ بيانات إنتاج حساسة إلى مواقع طرف ثالث.
 
-لهذا طوّرت وأطلقت اليوم **DevAnvil v2.1.1** — منصة مطورين مفتوحة المصدر (MIT) تعمل **100% أوفلاين** و بـ **صفر مكتبات خارجية وقت التشغيل (`0 runtime dependencies`)** في حزمة خفيفة بحجم ~202 KB فقط!
+لهذا طوّرت وأطلقت اليوم **DevAnvil v2.2.0** — منصة مطورين مفتوحة المصدر (MIT) تعمل **100% أوفلاين** و بـ **صفر مكتبات خارجية وقت التشغيل (`0 runtime dependencies`)** في حزمة خفيفة بحجم ~202 KB فقط!
 
 أهم ما تجمعه DevAnvil في مكان واحد:
 • **18 ستوديو محلي متكامل:** عميل API بدون CORS مع Multipart Builder، مسجّل ترافيك يحجب الأسرار ويولّد OpenAPI وموكس بضغطة زر، كاشف انحراف عقود OpenAPI (Contract Drift)، خادم Mock و Webhooks فوري، أداة اختبار ضغط HTTP ببوابات P95/P99 للـ CI، محلّل خطط PostgreSQL & SQLite EXPLAIN، محلّل Logs مع Error Fingerprinting، مفكّك Protobuf Wire الخام، OAuth2/OIDC PKCE أوفلاين، فاحص شهادات TLS/X.509، فاحص أسرار Git بمعيار SARIF 2.1.0، ومحول بيانات شامل (JSON/YAML/TOML/CSV/XML محمي ضد XXE).
@@ -534,8 +534,8 @@ Thanks for curating great developer tools!
 ## 8. 48-Hour Launch Execution Playbook
 
 1. **Before posting (2 minutes):**
-   - Upload `docs/social-preview.png` in GitHub → **Settings → General → Social Preview** so every link share on X, LinkedIn, Reddit, and Slack renders the crisp v2.1.1 card.
-   - Check that GitHub Pages (`https://abd77o.github.io/devanvil/`) shows the updated v2.1 playground and OpenGraph card.
+   - Upload `docs/social-preview.png` in GitHub → **Settings → General → Social Preview** so every link share on X, LinkedIn, Reddit, and Slack renders the crisp v2.2.0 card.
+   - Check that GitHub Pages (`https://abd77o.github.io/devanvil/`) shows the updated v2.2.0 playground and OpenGraph card.
 2. **Day 1 — Morning (13:30–15:30 UTC / 15:30–17:30 Cairo):**
    - Submit **Show HN** + post Maker Comment immediately.
    - Post **English + Arabic X/Twitter threads** with `docs/social-preview.png` and `docs/demo.gif`.

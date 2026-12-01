@@ -1,6 +1,6 @@
 {
   "name": "devanvil",
-  "version": "2.1.5",
+  "version": "2.2.0",
   "description": "Local-first, zero-dependency offline Developer Studio, 16-Tool AI Agent MCP Server & CLI — 18 studios: OpenAPI-to-Mock, Contract Drift, Traffic Recorder, OAuth2 PKCE, Protobuf Wire, HTTP Load Bench, SQL EXPLAIN, Log Analyzer, Worker+VM Plugins, Secret Guard (SARIF), JWT, Data/XML & Pipelines.",
   "keywords": [
     "developer-tools",

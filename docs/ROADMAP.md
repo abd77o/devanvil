@@ -47,8 +47,14 @@ Our goal is to make **DevAnvil** the undisputed #1 offline-first, zero-dependenc
 - [x] **Load Benchmarker CI Performance Thresholds (`--max-p95`, `--min-rps`, `--max-error-rate`)** + **Baseline Regression Diff**
 - [x] **Hardened `node:worker_threads` + no-codegen `node:vm` Plugin Sandbox** + **In-Browser Plugin Editor** + **Visual Assertions/Chaining Builder** + **Real Single-File SEA Bundler**
 
-## v2.2+ — Distribution & Next Frontiers
-- [ ] **Publish to npm Registry (`npx devanvil serve`), Homebrew Tap & GHCR/Docker Hub** (workflows ready in `docs/github-actions-release.yml` & `docs/homebrew/devanvil.rb`)
+## v2.2.0 — Control Center & Professional Release Polish (Shipped)
+- [x] **Control Center landing dashboard** (`src/ui/tools-home.js`) opened by default: local-first hero, live `/api/health` runtime status, first-60-seconds launch path, featured Studio actions, trust badges (`0 deps`, `100% offline`, `MIT`, `SSRF Strict`) and command-palette entry point
+- [x] **Molten Obsidian Refined UI layer** (`src/ui/styles.css`): elevated cards, clearer hierarchy, focus-visible rings, responsive grids, reduced-motion support, local-first topbar metadata and refined dark/light contrast
+- [x] **Release/docs consistency**: README badges/tests (**111/111**), Studio screenshots, version pins and launch kit synchronized to `v2.2.0`; UI contract covers Control Center + 18 Studios
+- [x] **Distribution maintained**: npm (`devanvil@2.2.0`), GitHub Release, GHCR/Docker and Homebrew tap
+
+## v2.3+ — Distribution & Next Frontiers
+- [x] **Publish to npm Registry (`npx devanvil serve`), Homebrew Tap & GHCR/Docker Hub** (`devanvil@2.2.0`, GitHub Release v2.2.0, GHCR & Homebrew tap)
 - [ ] **Multi-file Git-Friendly Workspaces (`.devanvil/` per-request files)** for large engineering teams
 - [ ] **Lightweight Native Desktop Tray Shell** (macOS / Windows / Linux)
 

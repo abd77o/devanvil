@@ -10,7 +10,7 @@
  * Usage:
  *   node scripts/sync-version.mjs            # verify all files match package.json (--check)
  *   node scripts/sync-version.mjs --check    # exit 1 if any file has drifted
- *   node scripts/sync-version.mjs 2.1.5      # update all files to 2.1.5
+ *   node scripts/sync-version.mjs 2.2.0      # update all files to 2.2.0
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
