@@ -180,7 +180,7 @@ describe('Zero-Dependency Studio UI DOM & Contract Verification (All 18 Studios)
     }
   });
 
-  it('loads all 10 Studio UI bundles in a VM DOM, registers all 18 studios, and exercises Auth Modal', async () => {
+  it('loads all Studio UI bundles in a VM DOM, registers Control Center + 18 studios, and exercises Auth Modal', async () => {
     const html = readFileSync(join(UI_DIR, 'index.html'), 'utf8');
     const scriptOrder = Array.from(html.matchAll(/<script\s+defer\s+src="\/([^"]+\.js)"/g)).map((m) => m[1]!);
     assert.ok(scriptOrder.length >= 10, `Expected script tags in index.html, got ${scriptOrder.length}`);
@@ -314,10 +314,12 @@ describe('Zero-Dependency Studio UI DOM & Contract Verification (All 18 Studios)
       await fn();
     }
 
-    // Verify all 18 studios registered and rendered in sidebar
+    // Verify Control Center + all 18 studios registered and rendered in sidebar
     const navItems = byId.get('navGroups')!.querySelectorAll('.nav-item');
     const toolIds = navItems.map((el) => el.getAttribute('data-tool')).filter(Boolean) as string[];
-    assert.equal(toolIds.length, 18, `Expected 18 registered studios, got ${toolIds.length}: ${toolIds.join(', ')}`);
+    assert.ok(toolIds.includes('control-center'), `Expected Control Center in sidebar, got: ${toolIds.join(', ')}`);
+    const studioIds = toolIds.filter((id) => id !== 'control-center');
+    assert.equal(studioIds.length, 18, `Expected 18 registered studios plus Control Center, got ${toolIds.length}: ${toolIds.join(', ')}`);
 
     // Render every single studio cleanly inside #workspace
     const DevAnvil = sandboxWindow.DevAnvil as {

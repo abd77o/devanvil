@@ -26,7 +26,7 @@
       return '';
     }
   }
-  let activeToolId = readHashToolId() || safeStorageGet('devanvil.activeTool', 'api-studio');
+  let activeToolId = readHashToolId() || safeStorageGet('devanvil.activeTool', 'control-center');
   let activeCleanup = null;
 
   function h(tag, attrs = {}, ...children) {

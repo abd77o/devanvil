@@ -3,10 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="DevAnvil is a local-first, zero-dependency offline developer studio: 18 tools, 16 MCP tools, OpenAPI mocks, Secret Guard, JWT, SQL EXPLAIN and LLM token tooling on 127.0.0.1." />
+  <meta name="theme-color" content="#0b0d11" />
   <title>DevAnvil — Local-First Offline Developer Studio</title>
   <link rel="icon" type="image/png" href="/logo.png" />
   <link rel="stylesheet" href="/styles.css" />
   <script defer src="/app.js"></script>
+  <script defer src="/tools-home.js"></script>
   <script defer src="/tools-network.js"></script>
   <script defer src="/tools-v12.js"></script>
   <script defer src="/tools-v13.js"></script>
@@ -26,7 +29,7 @@
         </div>
         <div class="brand-text">
           <span class="brand-name">DevAnvil</span>
-          <span class="brand-tag">v2.1 · 18 Studios</span>
+          <span class="brand-tag">v2.1.5 · 18 Studios</span>
         </div>
         <button class="icon-btn mobile-close" id="closeSidebarBtn" type="button" title="Close menu" aria-label="Close navigation">✕</button>
       </div>
@@ -57,6 +60,7 @@
         </div>
         <div class="topbar-right">
           <span class="badge badge-subtle" id="ssrfBadge">SSRF Guard: Strict</span>
+          <span class="badge badge-subtle topbar-env" title="Local-first, no telemetry">127.0.0.1 · 0 deps</span>
           <button class="btn btn-ghost btn-sm" id="themeToggleBtn" type="button" title="Toggle dark/light theme">☀ Light</button>
         </div>
       </header>
