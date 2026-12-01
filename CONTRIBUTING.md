@@ -29,9 +29,11 @@ npm run dev
   - `workspace-routes.ts` — Workspace, Collection Runner, Importers, Recorder & Sandboxed Plugin routes
   - `tools-routes.ts` — Local crypto, data, regex, cron, SQL, log & token studio routes
 - `src/server/mcp.ts` — Model Context Protocol (MCP) stdio + Streamable HTTP server (16 tools)
-- `src/ui/` — Zero-build vanilla JS/CSS Web Studio UI (18 studios)
+- `src/ui/` — Zero-build vanilla JS/CSS Web Studio UI (Control Center + 18 studios)
 - `docs/playground.js` — Standalone offline browser playground for GitHub Pages
-- `tests/` — Comprehensive `node:test` suites (`core.test.ts`, `security.test.ts`, `server.test.ts`, `v12.test.ts`, `v13.test.ts`, `v20.test.ts`, `v21.test.ts`, `v214.test.ts`, `audit.test.ts`, `hardening.test.ts`, `ui-contract.test.ts`, `coverage.test.ts`)
+- `docs/QUALITY_GATES.md` — Pull-request quality gates, security invariants and definition of done
+- `docs/RELEASE.md` — Maintainer release runbook (version sync, npm OIDC/token, GitHub Release, Homebrew)
+- `tests/` — Comprehensive `node:test` suites (`core.test.ts`, `security.test.ts`, `server.test.ts`, `v12.test.ts`, `v13.test.ts`, `v20.test.ts`, `v21.test.ts`, `v214.test.ts`, `v215.test.ts`, `audit.test.ts`, `hardening.test.ts`, `ui-contract.test.ts`, `coverage.test.ts`)
 
 ## Adding a New Tool Studio
 
@@ -43,10 +45,14 @@ npm run dev
 
 ## Pull Request Checklist
 
+See [docs/QUALITY_GATES.md](docs/QUALITY_GATES.md) for the full definition of done and release-blocking checks. At minimum:
+
 - [ ] `npm run typecheck` passes with 0 errors
 - [ ] `npm test` passes with 100% pass rate
 - [ ] `node scripts/sync-version.mjs --check` passes with 0 version drift
-- [ ] `node dist/cli.js scan .` passes with 0 findings
+- [ ] `node dist/cli.js scan . --fail-on-findings --fail-on-incomplete` passes with 0 findings
 - [ ] No runtime dependencies added to `package.json`
 - [ ] No `innerHTML`, `eval`, or external CDN links introduced in `src/ui/`
 - [ ] Documentation / `README.md` / `SECURITY.md` / `docs/API_REFERENCE.md` updated if adding user-facing or security-relevant capabilities
+
+Maintainers cutting a release should follow [docs/RELEASE.md](docs/RELEASE.md).

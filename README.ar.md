@@ -100,7 +100,7 @@ git clone https://github.com/abd77o/devanvil.git && cd devanvil && docker compos
   <img src="docs/architecture.png" alt="معمارية DevAnvil المكونة من 4 طبقات" width="100%" />
 </div>
 
-### الأمان بالتصميم (التفاصيل الكاملة في [SECURITY.md](SECURITY.md) · [المعمارية](docs/architecture.md) · [مرجع API](docs/API_REFERENCE.md) · [دليل الإضافات](docs/PLUGINS.md))
+### الأمان بالتصميم (التفاصيل الكاملة في [SECURITY.md](SECURITY.md) · [المعمارية](docs/architecture.md) · [مرجع API](docs/API_REFERENCE.md) · [دليل الإضافات](docs/PLUGINS.md) · [بوابات الجودة](docs/QUALITY_GATES.md) · [دليل الإصدار](docs/RELEASE.md))
 
 - **صفر مكتبات تشغيل خارجية (`dependencies: {}`)** و **0 ثغرات** في `npm audit`.
 - **حماية شاملة ضد DNS Rebinding و CSRF وعزل `process.env` ومصادقة اختيارية**:

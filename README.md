@@ -243,7 +243,7 @@ devanvil openapi examples/petstore-openapi.yaml --serve --port 4321
   <img src="docs/architecture.png" alt="DevAnvil Clean 4-Layer Architecture" width="100%" />
 </div>
 
-See [docs/architecture.md](docs/architecture.md), [docs/API_REFERENCE.md](docs/API_REFERENCE.md), and [docs/PLUGINS.md](docs/PLUGINS.md) for full details.
+See [docs/architecture.md](docs/architecture.md), [docs/API_REFERENCE.md](docs/API_REFERENCE.md), [docs/PLUGINS.md](docs/PLUGINS.md), [docs/QUALITY_GATES.md](docs/QUALITY_GATES.md) and [docs/RELEASE.md](docs/RELEASE.md) for full details.
 
 ---
 

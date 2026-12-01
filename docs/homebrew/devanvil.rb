@@ -3,8 +3,8 @@
 class Devanvil < Formula
   desc "Sovereign zero-dependency offline developer platform (18 Studios, 16 MCP Tools, CLI)"
   homepage "https://github.com/abd77o/devanvil"
-  url "https://github.com/abd77o/devanvil/releases/download/v2.1.5/devanvil-2.1.5.tgz"
-  sha256 "f3b0fe1f876b1d880a7d84173ae10b80a7b811ad0c7a5046dac30474d5023b3b"
+  url "https://github.com/abd77o/devanvil/releases/download/v2.2.0/devanvil-2.2.0.tgz"
+  sha256 "6572d399ee631fb51a39fc01652e6c2a29f8a915a0285b25647e8e19d7f01f88"
   license "MIT"
 
   depends_on "node"
@@ -19,7 +19,7 @@ class Devanvil < Formula
   end
 
   test do
-    assert_match "devanvil v2.1.5", shell_output("#{bin}/devanvil --version")
+    assert_match "devanvil v2.2.0", shell_output("#{bin}/devanvil --version")
     assert_match(/^[0-9a-f-]{36}$/, shell_output("#{bin}/devanvil id uuidv7 --count 1").strip)
     assert_match "DevAnvil", shell_output("#{bin}/devanvil proto 0896011208446576416e76696c")
   end

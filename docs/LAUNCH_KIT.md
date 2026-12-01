@@ -37,7 +37,7 @@ Click any link below while logged into your account — the title and URL are pr
 
 ### Title
 ```text
-Show HN: DevAnvil – 18 offline dev studios & 16-tool MCP server (0 deps, 202 KB)
+Show HN: DevAnvil – Control Center, 18 offline studios & 16-tool MCP (0 deps)
 ```
 
 ### URL
@@ -49,7 +49,7 @@ https://github.com/abd77o/devanvil
 ```text
 Hi HN — I built DevAnvil because my day-to-day workflow kept forcing me to bounce between cloud API clients that require accounts, ad-heavy jwt/json/regex sites, separate load testers, log parsers, and secret scanners — all while accidentally tempting me to paste production tokens or .env files into third-party tabs.
 
-DevAnvil packs 18 local browser studios, a pipeable CLI, and a 16-tool offline MCP server into one ~202 KB TypeScript/Node 20+ package with strictly zero runtime npm dependencies ("dependencies": {}).
+DevAnvil packs 18 local browser studios, a pipeable CLI, and a 16-tool offline MCP server into one compact TypeScript/Node 20+ package with strictly zero runtime npm dependencies ("dependencies": {}).
 
 Try it in 5 seconds:
 - Zero-install browser demo (100% client-side, zero network calls): https://abd77o.github.io/devanvil/
@@ -68,7 +68,7 @@ Security design choices I'd especially love HN to poke holes in:
 - Plugins (~/.devanvil/plugins) run inside an isolated node:worker_threads + no-codegen node:vm context with primitive-only JSON boundaries (blocking constructor.constructor escapes), a 48 MB heap cap, and hard worker termination on 500 ms timeout.
 - Every network feature (HTTP Proxy, Load Bench, TLS probe, WebSocket probe) passes through a shared SSRF guard with DNS resolution pinning that blocks loopback, RFC 1918, CGNAT, cloud metadata (169.254.169.254), NAT64, Teredo, 6to4, and IPv4-mapped IPv6 by default.
 - The XML parser rejects <!DOCTYPE> and <!ENTITY> declarations (XXE / Billion Laughs), caps nesting depth at 32, and strips __proto__/constructor/prototype keys (same for JSON/YAML/TOML).
-- The Studio UI enforces a strict CSP with zero inline scripts and zero innerHTML sinks; Playwright Chromium E2E tests all 18 studios on every push alongside Linux/macOS/Windows Node 20/22 CI (64/64 tests).
+- The Studio UI enforces a strict CSP with zero inline scripts and zero innerHTML sinks; Playwright Chromium E2E tests all 18 studios on every push alongside Linux/macOS/Windows Node 20/22 CI (111/111 tests).
 
 Happy to answer questions on the zero-dependency trade-offs, the plugin sandbox, or any edge cases you spot in the codebase!
 ```
@@ -77,7 +77,7 @@ Happy to answer questions on the zero-dependency trade-offs, the plugin sandbox,
 - **"Why Node.js instead of Rust/Go?"**
   > Because 90% of web/backend engineers already have `npx` on their machine (`npx devanvil` starts in ~1s with zero compile step), Node 20+ ships rock-solid OpenSSL-backed `node:crypto`, `node:tls`, `node:vm`, and `node:worker_threads` out of the box, and the same codebase doubles as a programmatic ESM library (`import { scanDirectory, parseXml, analyzeExplainPlan } from 'devanvil'`) plus standalone SEA binaries for environments without Node.
 - **"Is `dependencies: {}` actually safer than vetted libraries?"**
-  > Fair question! Writing your own crypto primitives would be a mistake — which is why DevAnvil delegates 100% of cryptography, hashing, TLS, and compression to Node's native OpenSSL/zlib bindings (`node:crypto`, `node:tls`, `node:zlib`). For formats (YAML/TOML/XML/Protobuf wire/SQL EXPLAIN), keeping parsers minimal, non-executing, depth-capped, and fuzz/adversarial-tested eliminates transitive supply-chain churn and keeps the entire package at ~202 KB.
+  > Fair question! Writing your own crypto primitives would be a mistake — which is why DevAnvil delegates 100% of cryptography, hashing, TLS, and compression to Node's native OpenSSL/zlib bindings (`node:crypto`, `node:tls`, `node:zlib`). For formats (YAML/TOML/XML/Protobuf wire/SQL EXPLAIN), keeping parsers minimal, non-executing, depth-capped, and fuzz/adversarial-tested eliminates transitive supply-chain churn and keeps the entire package at ~477 KB.
 - **"Why did macOS Gatekeeper / Windows SmartScreen warn on the SEA binary?"**
   > The GitHub Actions release binaries are built cleanly via Node SEA and verified with `SHA256SUMS.txt`, but are not yet signed with an Apple Developer ID / Windows EV cert. That's documented upfront in the README; if you prefer signed/verified package paths today, use `npx devanvil`, `brew install abd77o/tap/devanvil`, or the GHCR container.
 
@@ -90,13 +90,13 @@ Happy to answer questions on the zero-dependency trade-offs, the plugin sandbox,
 ### A. `r/node` (Engineering & Native Node 20+ Primitives Angle)
 **Title:**
 ```text
-I built an 18-studio offline Developer Platform + 16-tool MCP Server in Node.js 20+ with ZERO runtime dependencies (~202 KB)
+I built an 18-studio offline Developer Platform + 16-tool MCP Server in Node.js 20+ with ZERO runtime dependencies (~477 KB)
 ```
 **Body:**
 ```markdown
 Over the last few weeks I challenged myself to see how far modern **Node.js 20/22 built-ins alone** can go without pulling in Express, Axios, Zod, js-yaml, or a single runtime dependency (`"dependencies": {}`).
 
-The result is **DevAnvil v2.2.0** — an MIT-licensed, 100% offline developer workbench (~202 KB on npm) that ships a 18-studio web UI, pipeable CLI, ESM library, and a 16-tool MCP server (`stdio` + Streamable HTTP `POST /mcp`).
+The result is **DevAnvil v2.2.0** — an MIT-licensed, 100% offline developer workbench (~477 KB on npm) that ships a 18-studio web UI, pipeable CLI, ESM library, and a 16-tool MCP server (`stdio` + Streamable HTTP `POST /mcp`).
 
 ### Interesting Node.js implementation details
 - **Zero-Trust Plugin Sandbox (`src/server/plugin-loader.ts`)**: Runs user plugins inside `node:worker_threads` + `node:vm` (`codeGeneration: { strings: false, wasm: false }`) with JSON-serialized primitive boundaries to block `constructor.constructor` escapes, a 48 MB V8 resource limit, and `worker.terminate()` on timeout.
@@ -127,7 +127,7 @@ If you're tired of cloud-only API clients forcing logins (Postman/Insomnia) and 
 
 ### Why it fits a self-hosted / privacy-first setup
 - **100% Offline & Zero Telemetry:** No accounts, no analytics, no external CDN fonts/scripts, strict CSP.
-- **Zero Runtime Dependencies:** Built solely on Node.js 20+ built-ins (~202 KB package, tiny Alpine container).
+- **Zero Runtime Dependencies:** Built solely on Node.js 20+ built-ins (~477 KB package, tiny Alpine container).
 - **Hardened Container Ready:** Runs cleanly with `read_only: true`, non-root user, and SSRF protection blocking private/LAN IPs by default (opt-in flag when you want to test LAN services).
 - **18 Built-in Studios in one UI:**
   - CORS-free API Client + Multipart Builder + Traffic Recorder (auto-redacts secrets & exports OpenAPI/Mocks)
@@ -189,7 +189,7 @@ npx -y devanvil serve
 15. `devanvil_generate_id` — CSPRNG UUIDv4, RFC 9562 UUIDv7, ULID, NanoID & API keys
 16. `devanvil_cron_explain` — Cron humanizer + exact UTC next runs
 
-Zero cloud calls, zero telemetry, 202 KB package, 64/64 tests passing across Linux/macOS/Windows.
+Zero cloud calls, zero telemetry, 477 KB package, 111/111 tests passing across Linux/macOS/Windows.
 - GitHub: https://github.com/abd77o/devanvil
 - Browser Demo: https://abd77o.github.io/devanvil/
 ```
@@ -199,7 +199,7 @@ Zero cloud calls, zero telemetry, 202 KB package, 64/64 tests passing across Lin
 ### D. `r/webdev` (Showoff Saturday) / `r/SideProject`
 **Title:**
 ```text
-Showoff Saturday: I replaced 15 ad-filled dev sites with one offline 202 KB workbench (0 runtime deps + live browser playground)
+Showoff Saturday: I replaced 15 ad-filled dev sites with one offline 477 KB workbench (0 runtime deps + live browser playground)
 ```
 **Body:**
 ```markdown
@@ -215,7 +215,7 @@ Or spin up the full local server (with CORS-free API proxy, Multipart Builder, `
 npx devanvil
 ```
 
-Source (MIT, 64/64 tests + Chromium E2E across all 18 studios): https://github.com/abd77o/devanvil
+Source (MIT, 111/111 tests + Chromium E2E across all 18 studios): https://github.com/abd77o/devanvil
 
 Curious which studio you'd use most — and what's still missing from your daily toolbox!
 ```
@@ -230,7 +230,7 @@ Curious which studio you'd use most — and what's still missing from your daily
 ```text
 Stop pasting prod JWTs, .env secrets, SQL EXPLAIN plans, and server logs into random ad-filled websites.
 
-I built DevAnvil — 18 offline developer studios + a 16-tool AI Agent MCP server in ~202 KB with ZERO runtime npm dependencies.
+I built DevAnvil — 18 offline developer studios + a 16-tool AI Agent MCP server in ~477 KB with ZERO runtime npm dependencies.
 
 Try it live in your browser (0 network calls): https://abd77o.github.io/devanvil/
 GitHub (MIT): https://github.com/abd77o/devanvil
@@ -279,7 +279,7 @@ Secret/SARIF scanning, SQL EXPLAIN, OpenAPI drift, JWT audit, ReDoS-safe Regex, 
 • Zero-Trust Plugins in `worker_threads` + no-codegen `vm` (blocks `constructor.constructor` escapes)
 • SSRF + DNS pinning across Proxy, Load Bench, TLS & WebSockets
 • XXE-safe XML parser (`<!DOCTYPE>`/`<!ENTITY>` blocked)
-• 64/64 tests + Playwright 18-studio Chromium E2E across Linux, macOS & Windows
+• 111/111 tests + Playwright 18-studio Chromium E2E across Linux, macOS & Windows
 ```
 
 **Post 6**
@@ -303,7 +303,7 @@ https://github.com/abd77o/devanvil
 ```text
 توقف عن لصق توكنات JWT، وملفات .env، وخطط SQL EXPLAIN، وسجلات السيرفر في مواقع عشوائية مليئة بالإعلانات أو تطبيقات تطلب تسجيل دخول!
 
-أطلقت DevAnvil v2.1 — منصة مطورين مفتوحة المصدر (MIT) تعمل 100% أوفلاين وبـ 0 مكتبات خارجية وقت التشغيل، في ~202 KB فقط!
+أطلقت DevAnvil v2.2.0 — منصة مطورين مفتوحة المصدر (MIT) تعمل 100% أوفلاين وبـ 0 مكتبات خارجية وقت التشغيل، في ~477 KB فقط!
 
 18 ستوديو محلي + 16 أداة MCP للذكاء الاصطناعي + CLI كامل.
 جرّبها الآن في المتصفح بدون تثبيت: https://abd77o.github.io/devanvil/
@@ -347,7 +347,7 @@ GitHub: https://github.com/abd77o/devanvil
 • `dependencies: {}` (صفر مكتبات خارجية)
 • عزل الإضافات داخل `worker_threads + VM`
 • حماية SSRF + DNS Pinning لكل أدوات الشبكة
-• 64/64 اختبار ناجح + اختبار Playwright Chromium لجميع الـ 18 ستوديو على Linux و macOS و Windows
+• 111/111 اختبار ناجح + اختبار Playwright Chromium لجميع الـ 18 ستوديو على Linux و macOS و Windows
 
 ثبّتها عبر npm أو Homebrew أو Docker أو Binary مستقل:
 https://github.com/abd77o/devanvil
@@ -363,12 +363,12 @@ How many tabs and cloud accounts does it take just to debug an API, inspect a JW
 
 Too many — and most of them tempt engineers into pasting sensitive production payloads into third-party sites.
 
-Today I'm sharing DevAnvil v2.2.0 — an open-source (MIT), 100% offline Developer Workbench, CLI, and 16-tool AI Agent MCP Server built in TypeScript/Node 20+ with strictly ZERO runtime npm dependencies (~202 KB).
+Today I'm sharing DevAnvil v2.2.0 — an open-source (MIT), 100% offline Developer Workbench, CLI, and 16-tool AI Agent MCP Server built in TypeScript/Node 20+ with strictly ZERO runtime npm dependencies (~477 KB).
 
 What's packed inside:
 • 18 Local Studios: CORS-free API Client + Multipart Builder, Traffic Recorder (redacts secrets → OpenAPI/Mocks), OpenAPI Contract Drift Detector, Live Mock & SSE Webhook Server, HTTP Load Benchmarker with P95/P99 CI gates, PostgreSQL/SQLite EXPLAIN Visualizer, Log Error Fingerprinting, Protobuf Binary Wire Decoder, Offline OAuth2/OIDC PKCE, TLS/X.509 Inspector, SARIF 2.1.0 Secret Guard, and XXE-safe XML/YAML/TOML/JSON/CSV converters.
 • 16-Tool Offline MCP Server (stdio & Streamable HTTP POST /mcp): Gives Claude Code, Cursor, and Windsurf deterministic local tooling without leaking credentials to the cloud.
-• Defense-in-Depth Engineering: Zero-Trust plugins isolated in worker_threads + no-codegen VM, SSRF + DNS pinning across all network tools, strict CSP (zero innerHTML), 64/64 automated & adversarial tests, and Playwright Chromium E2E across all 18 studios on Linux, macOS, and Windows.
+• Defense-in-Depth Engineering: Zero-Trust plugins isolated in worker_threads + no-codegen VM, SSRF + DNS pinning across all network tools, strict CSP (zero innerHTML), 111/111 automated & adversarial tests, and Playwright Chromium E2E across all 18 studios on Linux, macOS, and Windows.
 
 Try the zero-install browser demo (100% client-side, 0 network calls):
 👉 https://abd77o.github.io/devanvil/
@@ -387,12 +387,12 @@ I'd love to hear which local tools you still keep open every day!
 
 الأخطر أن كثيرًا من هذه الأدوات إما مليئة بالإعلانات، أو تطلب تسجيل دخول ومزامنة سحابية، أو تدفعنا لنسخ بيانات إنتاج حساسة إلى مواقع طرف ثالث.
 
-لهذا طوّرت وأطلقت اليوم **DevAnvil v2.2.0** — منصة مطورين مفتوحة المصدر (MIT) تعمل **100% أوفلاين** و بـ **صفر مكتبات خارجية وقت التشغيل (`0 runtime dependencies`)** في حزمة خفيفة بحجم ~202 KB فقط!
+لهذا طوّرت وأطلقت اليوم **DevAnvil v2.2.0** — منصة مطورين مفتوحة المصدر (MIT) تعمل **100% أوفلاين** و بـ **صفر مكتبات خارجية وقت التشغيل (`0 runtime dependencies`)** في حزمة خفيفة بحجم ~477 KB فقط!
 
 أهم ما تجمعه DevAnvil في مكان واحد:
 • **18 ستوديو محلي متكامل:** عميل API بدون CORS مع Multipart Builder، مسجّل ترافيك يحجب الأسرار ويولّد OpenAPI وموكس بضغطة زر، كاشف انحراف عقود OpenAPI (Contract Drift)، خادم Mock و Webhooks فوري، أداة اختبار ضغط HTTP ببوابات P95/P99 للـ CI، محلّل خطط PostgreSQL & SQLite EXPLAIN، محلّل Logs مع Error Fingerprinting، مفكّك Protobuf Wire الخام، OAuth2/OIDC PKCE أوفلاين، فاحص شهادات TLS/X.509، فاحص أسرار Git بمعيار SARIF 2.1.0، ومحول بيانات شامل (JSON/YAML/TOML/CSV/XML محمي ضد XXE).
 • **خادم MCP أوفلاين بـ 16 أداة لوكلاء الذكاء الاصطناعي (`stdio` و `POST /mcp`):** يمنح Claude Code و Cursor و Windsurf أدوات دقيقة تعمل بالكامل على جهازك (`claude mcp add devanvil -- npx -y devanvil mcp`).
-• **أمان وهندسة مُختبرة بعمق:** إضافات معزولة داخل `worker_threads + VM`، حماية SSRF + DNS Pinning لكل أدوات الشبكة، `64/64` اختبار آلي وهجومي، واختبارات متصفح حقيقية بـ Playwright Chromium لجميع الـ 18 ستوديو على Linux و macOS و Windows.
+• **أمان وهندسة مُختبرة بعمق:** إضافات معزولة داخل `worker_threads + VM`، حماية SSRF + DNS Pinning لكل أدوات الشبكة، `111/111` اختبار آلي وهجومي، واختبارات متصفح حقيقية بـ Playwright Chromium لجميع الـ 18 ستوديو على Linux و macOS و Windows.
 
 جرّب النسخة الحية مباشرة في متصفحك بدون تثبيت (0 اتصال شبكة):
 👉 https://abd77o.github.io/devanvil/
@@ -412,12 +412,12 @@ I'd love to hear which local tools you still keep open every day!
 - **Name:** `DevAnvil`
 - **Tagline (59 chars — max 60):**
   ```text
-  18 offline dev studios & 16-tool MCP server in 202 KB (0 deps)
+  18 offline dev studios & 16-tool MCP server in ~477 KB (0 deps)
   ```
 - **Topics:** `Developer Tools`, `Open Source`, `Artificial Intelligence`, `API`, `Security`
 - **Description (<= 260 chars):**
   ```text
-  DevAnvil is a 100% offline, zero-dependency developer platform packing 18 local studios, a pipeable CLI, and a 16-tool MCP server (stdio & HTTP) into ~202 KB. Debug APIs, mocks, JWTs, Protobuf, SQL EXPLAIN, logs, load tests & leaked secrets without cloud logins.
+  DevAnvil is a 100% offline, zero-dependency developer platform packing 18 local studios, a pipeable CLI, and a 16-tool MCP server (stdio & HTTP) into ~477 KB. Debug APIs, mocks, JWTs, Protobuf, SQL EXPLAIN, logs, load tests & leaked secrets without cloud logins.
   ```
 - **Gallery Upload Order:**
   1. `docs/social-preview.png` (Thumbnail / Cover)
@@ -434,7 +434,7 @@ I'd love to hear which local tools you still keep open every day!
 
 ```markdown
 ---
-title: "I Built an 18-Studio Offline Developer Platform & 16-Tool MCP Server in ~202 KB with Zero Runtime Dependencies"
+title: "I Built an 18-Studio Offline Developer Platform & 16-Tool MCP Server in ~477 KB with Zero Runtime Dependencies"
 published: true
 tags: opensource, node, mcp, webdev
 cover_image: https://abd77o.github.io/devanvil/social-preview.png
@@ -444,7 +444,7 @@ Every developer knows the tab explosion: one cloud app for API requests (requiri
 
 Worse: half of those sites are ad-heavy, and all of them invite us to paste sensitive tokens, credentials, and production logs into someone else's browser tab.
 
-So I built **DevAnvil** — an MIT-licensed, **100% offline**, **zero-runtime-dependency** developer platform that fits **18 browser studios, a pipeable CLI, an ESM library, and a 16-tool AI Agent MCP server** into **~202 KB**.
+So I built **DevAnvil** — an MIT-licensed, **100% offline**, **zero-runtime-dependency** developer platform that fits **18 browser studios, a pipeable CLI, an ESM library, and a 16-tool AI Agent MCP server** into **~477 KB**.
 
 👉 **Try it live right now (100% client-side, 0 network calls):** https://abd77o.github.io/devanvil/
 👉 **GitHub Repo:** https://github.com/abd77o/devanvil
@@ -497,7 +497,7 @@ Or connect any Streamable HTTP MCP client directly to `POST http://127.0.0.1:432
 - **Plugin Sandbox**: `node:worker_threads` + no-codegen `node:vm`, primitive-only JSON boundary (blocking `constructor.constructor` escapes), 48 MB heap cap, 500 ms hard termination.
 - **SSRF Guard + DNS Pinning**: Blocks private/loopback/CGNAT/metadata/NAT64/Teredo/IPv4-mapped IPv6 across all network features.
 - **XXE & Prototype Pollution Protection**: XML rejects `<!DOCTYPE>`/`<!ENTITY>` with depth cap 32; all parsers strip `__proto__`, `constructor`, and `prototype`.
-- **CI Verified**: `64/64` tests across Linux (Node 20/22), macOS, and Windows + headless Playwright Chromium E2E clicking through all 18 studios with zero console errors.
+- **CI Verified**: `111/111` tests across Linux (Node 20/22), macOS, and Windows + headless Playwright Chromium E2E clicking through all 18 studios with zero console errors.
 
 Give it a try (`npx devanvil` or `brew install abd77o/tap/devanvil`) and let me know in the comments what you'd like to see in v2.2!
 ```
@@ -516,11 +516,11 @@ Send this 5-line pitch to editorial teams (they actively look for crisp zero-dep
 
 ### Short Newsletter Pitch
 ```text
-Subject: Open-source submission: DevAnvil – 18 offline dev studios + 16-tool MCP server (0 deps, ~202 KB)
+Subject: Open-source submission: DevAnvil – 18 offline dev studios + 16-tool MCP server (0 deps, ~477 KB)
 
 Hi team,
 
-Sharing DevAnvil (MIT) for your upcoming issue: a 100% offline, zero-runtime-dependency Node.js 20+ developer workbench (~202 KB) bundling 18 browser studios (API proxy, OpenAPI-to-Mock & Contract Drift, Load Benchmarker, SQL EXPLAIN visualizer, Protobuf wire decoder, SARIF secret scanner, XML/YAML/TOML converter) plus a 16-tool offline MCP server (stdio & Streamable HTTP).
+Sharing DevAnvil (MIT) for your upcoming issue: a 100% offline, zero-runtime-dependency Node.js 20+ developer workbench (~477 KB) bundling 18 browser studios (API proxy, OpenAPI-to-Mock & Contract Drift, Load Benchmarker, SQL EXPLAIN visualizer, Protobuf wire decoder, SARIF secret scanner, XML/YAML/TOML converter) plus a 16-tool offline MCP server (stdio & Streamable HTTP).
 
 - GitHub: https://github.com/abd77o/devanvil
 - Live zero-install browser playground: https://abd77o.github.io/devanvil/
